@@ -46,6 +46,7 @@ export interface RenderSettings {
   brightness: number; // -35..35
   grain: number; // 0..35
   invert: boolean;
+  mirrorSource?: boolean;
   showGrid: boolean;
   blueprintCoords: boolean;
   frameOverlay: FrameOverlayId;

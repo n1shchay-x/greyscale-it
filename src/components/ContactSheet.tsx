@@ -88,21 +88,7 @@ export const ContactSheet: React.FC<ContactSheetProps> = ({
   onSelectAesthetic,
 }) => {
   return (
-    <section className="border-t-2 border-[#141414] pt-5 mt-8">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-[11px] uppercase tracking-[0.18em] font-semibold">
-            Cinema Contact Sheet
-          </span>
-          <span className="font-mono text-[10px] px-1.5 py-0.5 bg-[#141414] text-[#F4F3EF]">
-            {AESTHETIC_LIST.length} FILM STOCKS
-          </span>
-        </div>
-        <span className="font-mono text-[11px] text-[#66645E]">
-          Click any strip to switch look
-        </span>
-      </div>
-
+    <div className="pt-1">
       <div className="flex gap-3 overflow-x-auto pb-2">
         {AESTHETIC_LIST.map((preset) => (
           <SheetThumb
@@ -119,6 +105,6 @@ export const ContactSheet: React.FC<ContactSheetProps> = ({
           />
         ))}
       </div>
-    </section>
+    </div>
   );
 };

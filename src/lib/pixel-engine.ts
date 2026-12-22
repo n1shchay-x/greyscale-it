@@ -26,6 +26,24 @@ function getSampleBuffer(cols: number, rows: number): CanvasRenderingContext2D |
   return sampleCtx;
 }
 
+function drawWithOptionalMirror(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+  mirror: boolean
+) {
+  ctx.save();
+  if (mirror) {
+    ctx.translate(dx * 2 + dw, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(source, dx, dy, dw, dh);
+  ctx.restore();
+}
+
 export function composeAspectSource(
   source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement,
   settings: RenderSettings,
@@ -52,13 +70,26 @@ export function composeAspectSource(
     return { canvas: source, outW: 640, outH: 480 };
   }
 
+  const mirror = Boolean(settings.mirrorSource);
+
   if (settings.aspectFormat === 'original') {
     const scale = srcW > maxRenderWidth ? maxRenderWidth / srcW : 1;
-    return {
-      canvas: source,
-      outW: Math.max(64, Math.round(srcW * scale)),
-      outH: Math.max(64, Math.round(srcH * scale)),
-    };
+    const outW = Math.max(64, Math.round(srcW * scale));
+    const outH = Math.max(64, Math.round(srcH * scale));
+    if (!mirror) {
+      return { canvas: source, outW, outH };
+    }
+    if (!composeCanvas) {
+      composeCanvas = document.createElement('canvas');
+      composeCtx = composeCanvas.getContext('2d');
+    }
+    if (composeCanvas.width !== outW || composeCanvas.height !== outH) {
+      composeCanvas.width = outW;
+      composeCanvas.height = outH;
+    }
+    if (!composeCtx) return { canvas: source, outW, outH };
+    drawWithOptionalMirror(composeCtx, source, 0, 0, outW, outH, true);
+    return { canvas: composeCanvas, outW, outH };
   }
 
   const fmt = ASPECT_FORMATS.find((f) => f.id === settings.aspectFormat)!;
@@ -94,9 +125,8 @@ export function composeAspectSource(
       drawH = outW / srcAspect;
       dy = (outH - drawH) / 2;
     }
-    composeCtx.drawImage(source, dx, dy, drawW, drawH);
+    drawWithOptionalMirror(composeCtx, source, dx, dy, drawW, drawH, mirror);
   } else {
-    // Cinema Matte fit: preserves full frame inside archival dark matte border
     const padX = Math.round(outW * 0.05);
     const availW = outW - padX * 2;
     const availH = outH - padX * 2;
@@ -108,7 +138,7 @@ export function composeAspectSource(
     }
     const dx = Math.round((outW - drawW) / 2);
     const dy = Math.round((outH - drawH) / 2);
-    composeCtx.drawImage(source, dx, dy, drawW, drawH);
+    drawWithOptionalMirror(composeCtx, source, dx, dy, drawW, drawH, mirror);
   }
 
   return { canvas: composeCanvas, outW, outH };
