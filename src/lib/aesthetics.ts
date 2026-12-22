@@ -1,12 +1,14 @@
-import type { AestheticId, AestheticPreset } from '@/types/pixel';
+import type { AestheticId, AestheticPreset, FrameOverlayId } from '@/types/pixel';
 
 export const AESTHETICS: Record<AestheticId, AestheticPreset> = {
   mac_atkinson: {
     id: 'mac_atkinson',
+    dexNo: '#001',
     code: 'ATK-84',
     name: "Atkinson '84",
     eraTag: '1-BIT HYPERCARD',
-    description: 'Bill Atkinson’s sharp error diffusion. Preserves crisp highlights & editorial ink.',
+    nodHint: 'Retro desktop',
+    description: 'Bill Atkinson’s sharp error diffusion. Preserves crisp whites & editorial ink.',
     palette: [
       [18, 18, 17],
       [244, 243, 238],
@@ -14,12 +16,31 @@ export const AESTHETICS: Record<AestheticId, AestheticPreset> = {
     defaultPixelSize: 4,
     defaultContrast: 14,
   },
+  manga_tone: {
+    id: 'manga_tone',
+    dexNo: '#002',
+    code: 'JUMP-DOT',
+    name: 'Manga Screentone',
+    eraTag: 'BEN-DAY INK',
+    nodHint: 'Shonen / Spider-Verse',
+    description: 'Printed comic Ben-Day halftone dots sized by luminance on warm zine paper.',
+    palette: [
+      [16, 16, 15],
+      [84, 83, 79],
+      [165, 163, 155],
+      [244, 243, 238],
+    ],
+    defaultPixelSize: 8,
+    defaultContrast: 22,
+  },
   dmg_pocket: {
     id: 'dmg_pocket',
-    code: 'DMG-ASH',
-    name: 'Pocket Matrix',
-    eraTag: '4-TONE LCD',
-    description: '4-shade neutral ash pocket screen with subtle sub-pixel LCD grid spacing.',
+    dexNo: '#003',
+    code: 'DEX-025',
+    name: 'Pocket Dex LCD',
+    eraTag: '4-TONE HANDHELD',
+    nodHint: '90s Route-1 nostalgia',
+    description: '4-shade pocket ash LCD with crisp sub-pixel grid gaps for sprite-era vibes.',
     palette: [
       [24, 26, 25],
       [82, 86, 82],
@@ -30,42 +51,31 @@ export const AESTHETICS: Record<AestheticId, AestheticPreset> = {
     defaultContrast: 12,
     hasGrid: true,
   },
-  bayer_riso: {
-    id: 'bayer_riso',
-    code: 'RISO-4X',
-    name: 'Bayer Risograph',
-    eraTag: 'ZINE HALFTONE',
-    description: 'Ordered 4×4 crosshatch stipple printed in 5 warm graphite ink densities.',
+  gotham_noir: {
+    id: 'gotham_noir',
+    dexNo: '#004',
+    code: 'BTAS-92',
+    name: "Gotham '92",
+    eraTag: 'DARK DECO',
+    nodHint: 'Rooftop signal',
+    description: 'Heavy ink shadows & sharp highlights inspired by 90s animated noir title cards.',
     palette: [
-      [20, 19, 18],
-      [68, 66, 63],
-      [124, 121, 115],
-      [185, 182, 174],
-      [239, 237, 230],
+      [10, 10, 12],
+      [40, 41, 46],
+      [105, 107, 114],
+      [225, 223, 216],
     ],
     defaultPixelSize: 5,
-    defaultContrast: 10,
+    defaultContrast: 34,
   },
-  playdate_crank: {
-    id: 'playdate_crank',
-    code: 'CRNK-1B',
-    name: 'Crank 1-Bit',
-    eraTag: '2×2 KINETIC',
-    description: 'Punchy high-contrast 1-bit handheld aesthetic built for bold silhouettes.',
-    palette: [
-      [28, 28, 27],
-      [216, 215, 209],
-    ],
-    defaultPixelSize: 4,
-    defaultContrast: 24,
-    hasGrid: true,
-  },
-  trinitron_crt: {
-    id: 'trinitron_crt',
-    code: 'CRT-TV',
-    name: 'Trinitron Mono',
-    eraTag: 'SCANLINE GREY',
-    description: '8-step cool silver phosphor mosaic layered with crisp horizontal CRT ribs.',
+  crt_scouter: {
+    id: 'crt_scouter',
+    dexNo: '#005',
+    code: 'OVR-9000',
+    name: 'Scouter CRT',
+    eraTag: 'VISOR SCANLINE',
+    nodHint: 'Power-level visor',
+    description: '8-step cool silver phosphor mosaic layered with crisp horizontal visor scanlines.',
     palette: [
       [14, 15, 17],
       [42, 44, 48],
@@ -80,11 +90,47 @@ export const AESTHETICS: Record<AestheticId, AestheticPreset> = {
     defaultContrast: 16,
     hasScanlines: true,
   },
+  bayer_riso: {
+    id: 'bayer_riso',
+    dexNo: '#006',
+    code: '4D-RISO',
+    name: '4D Pocket Riso',
+    eraTag: '4×4 CROSSHATCH',
+    nodHint: '22nd-century print',
+    description: 'Ordered 4×4 crosshatch stipple printed in 5 warm graphite ink densities.',
+    palette: [
+      [20, 19, 18],
+      [68, 66, 63],
+      [124, 121, 115],
+      [185, 182, 174],
+      [239, 237, 230],
+    ],
+    defaultPixelSize: 5,
+    defaultContrast: 10,
+  },
+  playdate_crank: {
+    id: 'playdate_crank',
+    dexNo: '#007',
+    code: 'SYMB-1B',
+    name: 'Symbiote 1-Bit',
+    eraTag: '2×2 KINETIC',
+    nodHint: 'Stark ink contrast',
+    description: 'Liquid-ink 1-bit contrast built for bold silhouettes & symbiote-level crush.',
+    palette: [
+      [22, 22, 21],
+      [222, 220, 212],
+    ],
+    defaultPixelSize: 4,
+    defaultContrast: 26,
+    hasGrid: true,
+  },
   ascii_glyph: {
     id: 'ascii_glyph',
-    code: 'GLYPH-8',
-    name: 'Teletext Glyph',
-    eraTag: 'MICRO TYPE',
+    dexNo: '#008',
+    code: 'KONOHA-8',
+    name: 'Shinobi Glyph',
+    eraTag: 'MICRO MATRIX',
+    nodHint: 'Tactical cipher',
     description: 'Translates pixel brightness into sharp monochrome bitmap glyphs & dots.',
     palette: [
       [17, 17, 17],
@@ -98,10 +144,12 @@ export const AESTHETICS: Record<AestheticId, AestheticPreset> = {
   },
   noir_stipple: {
     id: 'noir_stipple',
-    code: 'HP5-400',
-    name: 'Silver Halide',
-    eraTag: '35MM PIXEL',
-    description: '10-tone silver film S-curve with organic darkroom grain & crisp pixel tiles.',
+    dexNo: '#009',
+    code: 'DAILY-P',
+    name: 'Planet 35mm',
+    eraTag: 'SILVER HALIDE',
+    nodHint: 'Press darkroom',
+    description: '10-tone silver film mosaic with organic darkroom grain & crisp pixel blocks.',
     palette: [
       [12, 12, 12],
       [34, 34, 34],
@@ -117,6 +165,36 @@ export const AESTHETICS: Record<AestheticId, AestheticPreset> = {
     defaultPixelSize: 5,
     defaultContrast: 20,
   },
+  chibi_2bit: {
+    id: 'chibi_2bit',
+    dexNo: '#010',
+    code: 'CHIBI-3',
+    name: 'Chibi 3-Tone',
+    eraTag: 'POSTER PIXEL',
+    nodHint: 'Sprite posterize',
+    description: 'Clean 3-tone posterized greyscale blocks — zero dither noise, pure sprite shapes.',
+    palette: [
+      [18, 18, 18],
+      [128, 127, 122],
+      [238, 237, 231],
+    ],
+    defaultPixelSize: 10,
+    defaultContrast: 18,
+  },
 };
 
 export const AESTHETIC_LIST: AestheticPreset[] = Object.values(AESTHETICS);
+
+export interface FrameOverlayMeta {
+  id: FrameOverlayId;
+  label: string;
+  badge: string;
+}
+
+export const FRAME_OVERLAYS: FrameOverlayMeta[] = [
+  { id: 'none', label: 'Raw Frame', badge: 'CLEAN' },
+  { id: 'manga_speed', label: 'Manga Panel', badge: 'ゴゴゴ' },
+  { id: 'pocket_dex', label: '4D Pocket Dex', badge: 'NO.025' },
+  { id: 'trading_card', label: 'Hero / Bounty Card', badge: 'CARD' },
+  { id: 'crt_rec', label: 'Camcorder REC', badge: '1998' },
+];

@@ -16,12 +16,13 @@ const SheetThumb: React.FC<{
   sourceRef: React.RefObject<HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | null>;
   sourceVersion: number;
   presetId: AestheticId;
+  dexNo: string;
   code: string;
   name: string;
   active: boolean;
   baseSettings: RenderSettings;
   onSelect: () => void;
-}> = ({ sourceRef, sourceVersion, presetId, code, name, active, baseSettings, onSelect }) => {
+}> = ({ sourceRef, sourceVersion, presetId, dexNo, code, name, active, baseSettings, onSelect }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -37,8 +38,11 @@ const SheetThumb: React.FC<{
         ...baseSettings,
         aesthetic: presetId,
         pixelSize: Math.max(3, Math.round(baseSettings.pixelSize * 0.7)),
+        blueprintCoords: false,
+        frameOverlay: 'none',
       },
-      220
+      220,
+      false
     );
   }, [
     sourceRef,
@@ -66,7 +70,9 @@ const SheetThumb: React.FC<{
         <canvas ref={canvasRef} className="w-full h-full object-contain" />
       </div>
       <div className="flex items-center justify-between font-mono text-[10px]">
-        <span className={active ? 'text-[#FF3B1D] font-semibold' : 'text-[#66645E]'}>{code}</span>
+        <span className={active ? 'text-[#FF3B1D] font-semibold' : 'text-[#66645E]'}>
+          {dexNo} {'//'} {code}
+        </span>
         {active && <span className="w-1.5 h-1.5 bg-[#FF3B1D]" />}
       </div>
       <div className="text-xs font-semibold text-[#141414] truncate mt-0.5">{name}</div>
@@ -81,18 +87,18 @@ export const ContactSheet: React.FC<ContactSheetProps> = ({
   onSelectAesthetic,
 }) => {
   return (
-    <section className="border-t border-[#141414] pt-5 mt-6">
-      <div className="flex items-center justify-between mb-3">
+    <section className="border-t-2 border-[#141414] pt-5 mt-8">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2">
           <span className="font-mono text-[11px] uppercase tracking-[0.18em] font-semibold">
-            Darkroom Contact Sheet
+            Pixel-Dex Contact Sheet
           </span>
           <span className="font-mono text-[10px] px-1.5 py-0.5 bg-[#141414] text-[#F4F3EF]">
-            7 ROLLS
+            {AESTHETIC_LIST.length} ROLLS
           </span>
         </div>
-        <span className="font-mono text-[11px] text-[#66645E] hidden sm:inline">
-          Click any strip to swap aesthetic
+        <span className="font-mono text-[11px] text-[#66645E]">
+          Tap any frame to swap aesthetic
         </span>
       </div>
 
@@ -103,6 +109,7 @@ export const ContactSheet: React.FC<ContactSheetProps> = ({
             sourceRef={sourceRef}
             sourceVersion={sourceVersion}
             presetId={preset.id}
+            dexNo={preset.dexNo}
             code={preset.code}
             name={preset.name}
             active={settings.aesthetic === preset.id}
