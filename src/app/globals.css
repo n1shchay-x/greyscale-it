@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: var(--font-display);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+}
+
+:root {
+  --paper: #f4f3ef;
+  --ink: #141414;
+  --muted: #66645e;
+  --hairline: #d4d1c7;
+  --signal: #ff3b1d;
+}
+
+body {
+  background-color: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans), system-ui, sans-serif;
+  background-image: radial-gradient(rgba(20, 20, 20, 0.08) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Tactile flat hardware range slider — zero glow */
+input[type="range"].zine-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  background: #d4d1c7;
+  border-radius: 0;
+  outline: none;
+}
+
+input[type="range"].zine-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 20px;
+  background: #141414;
+  border: 1.5px solid #f4f3ef;
+  cursor: ew-resize;
+}
+
+input[type="range"].zine-slider::-moz-range-thumb {
+  width: 14px;
+  height: 20px;
+  border-radius: 0;
+  background: #141414;
+  border: 1.5px solid #f4f3ef;
+  cursor: ew-resize;
+}
