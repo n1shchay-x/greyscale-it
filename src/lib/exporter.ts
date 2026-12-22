@@ -15,7 +15,37 @@ export function downloadBlob(blob: Blob, filename: string): void {
 export async function exportCanvasPng(canvas: HTMLCanvasElement, baseName: string): Promise<void> {
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!blob) throw new Error('Unable to encode PNG.');
-  downloadBlob(blob, `${baseName}-greyscale.png`);
+  downloadBlob(blob, `${baseName}.png`);
+}
+
+export async function shareOrDownloadCanvas(
+  canvas: HTMLCanvasElement,
+  filename: string,
+  title: string
+): Promise<'shared' | 'downloaded'> {
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  if (!blob) throw new Error('Unable to encode image.');
+
+  const file = new File([blob], filename, { type: 'image/png' });
+  if (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.canShare === 'function' &&
+    navigator.canShare({ files: [file] })
+  ) {
+    try {
+      await navigator.share({
+        files: [file],
+        title,
+        text: 'Made with greyscale it.',
+      });
+      return 'shared';
+    } catch {
+      // User dismissed share sheet -> fall back to direct download
+    }
+  }
+
+  downloadBlob(blob, filename);
+  return 'downloaded';
 }
 
 export async function copyCanvasPngToClipboard(canvas: HTMLCanvasElement): Promise<boolean> {

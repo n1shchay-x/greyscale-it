@@ -19,20 +19,26 @@ import {
   Grid3X3,
   Crosshair,
   Layers,
+  Camera,
+  SwitchCamera,
+  Square,
+  Circle,
+  Smartphone,
+  Share2,
 } from 'lucide-react';
 import { ContactSheet } from '@/components/ContactSheet';
 import {
-  AnywhereDoorStamp,
-  CapsuleOrbStamp,
-  CassetteLoopArt,
-  DisposableCamArt,
-  GothamSignalStamp,
-  HandheldConsoleArt,
+  DoraPocketCharacterArt,
+  GothamCapedArt,
+  InstagramIcon,
   PixelCatStamp,
-  ScouterVisorStamp,
-  SpiderMaskStamp,
+  PokeOrbCharacterArt,
+  SaiyanScouterArt,
+  SpiderCamHeroArt,
+  StrawHatWantedArt,
+  WhatsAppIcon,
 } from '@/components/PopIllustrations';
-import { AESTHETIC_LIST, AESTHETICS, FRAME_OVERLAYS } from '@/lib/aesthetics';
+import { AESTHETIC_LIST, AESTHETICS, ASPECT_FORMATS, FRAME_OVERLAYS } from '@/lib/aesthetics';
 import {
   copyCanvasPngToClipboard,
   downloadBlob,
@@ -40,50 +46,75 @@ import {
   exportCanvasPng,
   exportGifFromFrames,
   exportWebmFromVideo,
+  shareOrDownloadCanvas,
 } from '@/lib/exporter';
 import { decodeAnimatedGif, type DecodedGifSequence } from '@/lib/gif-frames';
 import { renderPixelGreyscale } from '@/lib/pixel-engine';
 import { SAMPLE_SCENES } from '@/lib/sample-scenes';
-import type { AestheticId, LoadedMedia, RenderMetrics, RenderSettings } from '@/types/pixel';
+import type {
+  AestheticId,
+  AspectFormatId,
+  LoadedMedia,
+  RenderMetrics,
+  RenderSettings,
+} from '@/types/pixel';
 
 const DEFAULT_SETTINGS: RenderSettings = {
-  aesthetic: 'mac_atkinson',
-  pixelSize: 4,
-  contrast: 14,
+  aesthetic: 'sin_city',
+  pixelSize: 3,
+  contrast: 30,
   brightness: 0,
-  grain: 6,
+  grain: 5,
   invert: false,
   showGrid: false,
   blueprintCoords: false,
   frameOverlay: 'none',
+  aspectFormat: 'original',
+  fitMode: 'matte',
   cardTitle: 'HERO // 001',
   cardLevel: 'LVL 9001',
 };
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 export const StudioWorkbench: React.FC = () => {
   const [settings, setSettings] = useState<RenderSettings>(DEFAULT_SETTINGS);
   const [media, setMedia] = useState<LoadedMedia | null>(null);
   const [sourceVersion, setSourceVersion] = useState(0);
+  const [statusNotice, setStatusNotice] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [metrics, setMetrics] = useState<RenderMetrics | null>(null);
 
-  // Split compare, mobile sticky expand, pixel loupe & snap transition
+  // Split compare, mobile sticky size, loupe & snap transition
   const [splitPercent, setSplitPercent] = useState(100);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState(false);
   const [inspectedPixel, setInspectedPixel] = useState<{ hex: string; lum: number } | null>(null);
   const [snapPulse, setSnapPulse] = useState(false);
 
-  // Video & Animated GIF playback / trim states (1s .. 10s rule)
+  // Live Camera & Live Recording state
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('user');
+  const [isRecordingCam, setIsRecordingCam] = useState(false);
+  const [camRecordSeconds, setCamRecordSeconds] = useState(0);
+
+  // PWA Install Prompt state
+  const [installPromptEvent, setInstallPromptEvent] = useState<BeforeInstallPromptEvent | null>(null);
+  const [showIosInstallHint, setShowIosInstallHint] = useState(false);
+
+  // Video & Animated GIF playback / trim states
   const [isPlaying, setIsPlaying] = useState(true);
   const [isGifAnimated, setIsGifAnimated] = useState(false);
   const [clipStartSec, setClipStartSec] = useState(0);
   const [clipDurationSec, setClipDurationSec] = useState(5);
-  const [exportState, setExportState] = useState<{
-    active: boolean;
-    label: string;
-    pct: number;
-  }>({ active: false, label: '', pct: 0 });
+  const [exportState, setExportState] = useState<{ active: boolean; label: string; pct: number }>({
+    active: false,
+    label: '',
+    pct: 0,
+  });
   const [copiedPng, setCopiedPng] = useState(false);
 
   // Media element refs
@@ -92,6 +123,8 @@ export const StudioWorkbench: React.FC = () => {
   const rawCanvasRef = useRef<HTMLCanvasElement>(null);
   const activeSourceRef = useRef<HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const camRecorderRef = useRef<MediaRecorder | null>(null);
   const gifSeqRef = useRef<DecodedGifSequence | null>(null);
   const objectUrlRef = useRef<string | null>(null);
 
@@ -104,54 +137,80 @@ export const StudioWorkbench: React.FC = () => {
     }
   };
 
+  const stopCameraStream = useCallback(() => {
+    if (camRecorderRef.current && camRecorderRef.current.state === 'recording') {
+      camRecorderRef.current.stop();
+    }
+    camRecorderRef.current = null;
+    setIsRecordingCam(false);
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach((t) => t.stop());
+      cameraStreamRef.current = null;
+    }
+    if (videoElRef.current && videoElRef.current.srcObject) {
+      videoElRef.current.srcObject = null;
+    }
+    setCameraActive(false);
+  }, []);
+
   const triggerSnapPulse = useCallback(() => {
     setSnapPulse(true);
     setTimeout(() => setSnapPulse(false), 180);
   }, []);
 
-  const loadSampleScene = useCallback((sceneId: string) => {
-    const scene = SAMPLE_SCENES.find((s) => s.id === sceneId) || SAMPLE_SCENES[0];
-    clearObjectUrl();
-    gifSeqRef.current = null;
-    setIsGifAnimated(false);
-    if (videoElRef.current) {
-      videoElRef.current.pause();
-      videoElRef.current = null;
+  // Register Service Worker + listen for PWA install prompt
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
-    const canvas = scene.draw();
-    activeSourceRef.current = canvas;
-    setErrorMsg('');
-    setMedia({
-      kind: 'sample',
-      name: scene.label,
-      width: canvas.width,
-      height: canvas.height,
-    });
-    setSourceVersion((v) => v + 1);
+    const handleBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPromptEvent(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
   }, []);
 
+  const loadSampleScene = useCallback(
+    (sceneId: string) => {
+      stopCameraStream();
+      const scene = SAMPLE_SCENES.find((s) => s.id === sceneId) || SAMPLE_SCENES[0];
+      clearObjectUrl();
+      gifSeqRef.current = null;
+      setIsGifAnimated(false);
+      if (videoElRef.current) {
+        videoElRef.current.pause();
+        videoElRef.current = null;
+      }
+      const canvas = scene.draw();
+      activeSourceRef.current = canvas;
+      setErrorMsg('');
+      setMedia({
+        kind: 'sample',
+        name: scene.label,
+        width: canvas.width,
+        height: canvas.height,
+      });
+      setSourceVersion((v) => v + 1);
+    },
+    [stopCameraStream]
+  );
+
   useEffect(() => {
-    const t = setTimeout(() => loadSampleScene('shibuya'), 0);
+    const t = setTimeout(() => loadSampleScene('gotham_roof'), 0);
     return () => {
       clearTimeout(t);
       clearObjectUrl();
+      stopCameraStream();
       if (videoElRef.current) videoElRef.current.pause();
     };
-  }, [loadSampleScene]);
+  }, [loadSampleScene, stopCameraStream]);
 
   const renderFrameNow = useCallback(
-    (
-      src: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | null,
-      collectStats = false
-    ) => {
+    (src: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | null, collectStats = false) => {
       if (!src || !outputCanvasRef.current) return;
-      const result = renderPixelGreyscale(
-        src,
-        outputCanvasRef.current,
-        settings,
-        960,
-        collectStats
-      );
+      const result = renderPixelGreyscale(src, outputCanvasRef.current, settings, 960, collectStats);
       if (result) setMetrics(result);
 
       if (rawCanvasRef.current) {
@@ -162,13 +221,61 @@ export const StudioWorkbench: React.FC = () => {
           rawCanvasRef.current.height = outH;
         }
         const rCtx = rawCanvasRef.current.getContext('2d');
-        if (rCtx) rCtx.drawImage(src, 0, 0, outW, outH);
+        if (rCtx) {
+          rCtx.fillStyle = '#111111';
+          rCtx.fillRect(0, 0, outW, outH);
+          // Match aspect ratio for fair split compare
+          const srcW =
+            src instanceof HTMLVideoElement
+              ? src.videoWidth
+              : src instanceof HTMLImageElement
+              ? src.naturalWidth || src.width
+              : src.width;
+          const srcH =
+            src instanceof HTMLVideoElement
+              ? src.videoHeight
+              : src instanceof HTMLImageElement
+              ? src.naturalHeight || src.height
+              : src.height;
+          if (srcW && srcH) {
+            if (settings.aspectFormat === 'original') {
+              rCtx.drawImage(src, 0, 0, outW, outH);
+            } else if (settings.fitMode === 'crop') {
+              const sAsp = srcW / srcH;
+              const dAsp = outW / outH;
+              let dw = outW;
+              let dh = outH;
+              let dx = 0;
+              let dy = 0;
+              if (sAsp > dAsp) {
+                dw = outH * sAsp;
+                dx = (outW - dw) / 2;
+              } else {
+                dh = outW / sAsp;
+                dy = (outH - dh) / 2;
+              }
+              rCtx.drawImage(src, dx, dy, dw, dh);
+            } else {
+              const pad = Math.round(outW * 0.05);
+              const avW = outW - pad * 2;
+              const avH = outH - pad * 2;
+              const sAsp = srcW / srcH;
+              let dw = avW;
+              let dh = avW / sAsp;
+              if (dh > avH) {
+                dh = avH;
+                dw = avH * sAsp;
+              }
+              rCtx.drawImage(src, (outW - dw) / 2, (outH - dh) / 2, dw, dh);
+            }
+          }
+        }
       }
     },
     [settings]
   );
 
-  // Static image / sample re-render (collects exact shade breakdown for Blueprint mode)
+  // Static image / sample re-render
   useEffect(() => {
     if (!media) return;
     if (media.kind === 'image' || media.kind === 'sample') {
@@ -177,7 +284,7 @@ export const StudioWorkbench: React.FC = () => {
     }
   }, [media, sourceVersion, settings, renderFrameNow]);
 
-  // Animated GIF / Video loop renderer
+  // Animated GIF / Video / Live Camera loop renderer
   useEffect(() => {
     if (!media) return;
 
@@ -205,14 +312,14 @@ export const StudioWorkbench: React.FC = () => {
     }
 
     const video = videoElRef.current;
-    if (media.kind === 'video' && video) {
+    if ((media.kind === 'video' || media.kind === 'camera') && video) {
       let rafId = 0;
       let frameTick = 0;
       const clipEnd = Math.min(media.durationSec || 10, clipStartSec + clipDurationSec);
 
       const drawVideoTick = () => {
         if (video.readyState >= 2) {
-          if (isPlaying && video.currentTime >= clipEnd) {
+          if (media.kind === 'video' && isPlaying && video.currentTime >= clipEnd) {
             video.currentTime = clipStartSec;
           }
           renderFrameNow(video, frameTick % 20 === 0);
@@ -221,13 +328,15 @@ export const StudioWorkbench: React.FC = () => {
         rafId = requestAnimationFrame(drawVideoTick);
       };
 
-      if (isPlaying && video.paused) {
-        if (video.currentTime < clipStartSec || video.currentTime >= clipEnd) {
-          video.currentTime = clipStartSec;
+      if (media.kind === 'video') {
+        if (isPlaying && video.paused) {
+          if (video.currentTime < clipStartSec || video.currentTime >= clipEnd) {
+            video.currentTime = clipStartSec;
+          }
+          video.play().catch(() => {});
+        } else if (!isPlaying && !video.paused) {
+          video.pause();
         }
-        video.play().catch(() => {});
-      } else if (!isPlaying && !video.paused) {
-        video.pause();
       }
 
       rafId = requestAnimationFrame(drawVideoTick);
@@ -235,8 +344,136 @@ export const StudioWorkbench: React.FC = () => {
     }
   }, [media, isGifAnimated, isPlaying, clipStartSec, clipDurationSec, renderFrameNow]);
 
+  const startLiveCamera = async (facing: 'user' | 'environment' = cameraFacing) => {
+    setErrorMsg('');
+    setStatusNotice('');
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setErrorMsg('Live Camera requires HTTPS or localhost in a modern browser.');
+      return;
+    }
+
+    stopCameraStream();
+    clearObjectUrl();
+    gifSeqRef.current = null;
+    setIsGifAnimated(false);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
+      cameraStreamRef.current = stream;
+
+      const video = document.createElement('video');
+      video.srcObject = stream;
+      video.muted = true;
+      video.playsInline = true;
+      await video.play();
+
+      videoElRef.current = video;
+      activeSourceRef.current = video;
+      setCameraFacing(facing);
+      setCameraActive(true);
+      setIsPlaying(true);
+      setMedia({
+        kind: 'camera',
+        name: facing === 'user' ? 'Front Camera' : 'Rear Camera',
+        width: video.videoWidth || 1280,
+        height: video.videoHeight || 720,
+      });
+      setSourceVersion((v) => v + 1);
+      triggerSnapPulse();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Camera permission denied.';
+      setErrorMsg(`Camera unavailable: ${msg}`);
+    }
+  };
+
+  const snapCameraStill = () => {
+    const src = videoElRef.current;
+    if (!src) return;
+    const freeze = document.createElement('canvas');
+    freeze.width = src.videoWidth || 1280;
+    freeze.height = src.videoHeight || 720;
+    const ctx = freeze.getContext('2d');
+    if (ctx) ctx.drawImage(src, 0, 0, freeze.width, freeze.height);
+
+    stopCameraStream();
+    activeSourceRef.current = freeze;
+    setMedia({
+      kind: 'image',
+      name: `Camera Snap (${preset.filmRef})`,
+      width: freeze.width,
+      height: freeze.height,
+    });
+    setSourceVersion((v) => v + 1);
+    triggerSnapPulse();
+    setStatusNotice('Frame captured! Pick any format or export below.');
+    setTimeout(() => setStatusNotice(''), 3000);
+  };
+
+  const toggleRecordCameraClip = () => {
+    if (isRecordingCam && camRecorderRef.current) {
+      camRecorderRef.current.stop();
+      return;
+    }
+    const canvas = outputCanvasRef.current;
+    if (!canvas || typeof MediaRecorder === 'undefined') {
+      setErrorMsg('Video recording is not supported in this browser.');
+      return;
+    }
+
+    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+      ? 'video/webm;codecs=vp9'
+      : MediaRecorder.isTypeSupported('video/webm')
+      ? 'video/webm'
+      : '';
+    if (!mimeType) {
+      setErrorMsg('WebM recording unsupported here; use Snap Photo instead.');
+      return;
+    }
+
+    const stream = canvas.captureStream(24);
+    const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 2_500_000 });
+    const chunks: BlobPart[] = [];
+    recorder.ondataavailable = (ev) => {
+      if (ev.data.size > 0) chunks.push(ev.data);
+    };
+
+    let tickTimer: ReturnType<typeof setInterval> | null = null;
+    let autoStopTimer: ReturnType<typeof setTimeout> | null = null;
+
+    recorder.onstop = () => {
+      if (tickTimer) clearInterval(tickTimer);
+      if (autoStopTimer) clearTimeout(autoStopTimer);
+      stream.getTracks().forEach((t) => t.stop());
+      setIsRecordingCam(false);
+      setCamRecordSeconds(0);
+      const blob = new Blob(chunks, { type: 'video/webm' });
+      downloadBlob(blob, `greyscale-live-${preset.id}.webm`);
+      setStatusNotice('Live 10s-max clip saved!');
+      setTimeout(() => setStatusNotice(''), 3000);
+    };
+
+    camRecorderRef.current = recorder;
+    recorder.start(100);
+    setIsRecordingCam(true);
+    setCamRecordSeconds(0);
+
+    tickTimer = setInterval(() => {
+      setCamRecordSeconds((s) => s + 1);
+    }, 1000);
+
+    // Auto-cap recording at 10 seconds cleanly
+    autoStopTimer = setTimeout(() => {
+      if (recorder.state === 'recording') recorder.stop();
+    }, 10000);
+  };
+
   const handleFileUpload = async (file: File) => {
     setErrorMsg('');
+    setStatusNotice('');
+    stopCameraStream();
     clearObjectUrl();
     gifSeqRef.current = null;
     setIsGifAnimated(false);
@@ -250,7 +487,7 @@ export const StudioWorkbench: React.FC = () => {
     const isImage = file.type.startsWith('image/');
 
     if (!isVideo && !isImage) {
-      setErrorMsg('Drop a photo (PNG, JPG, WebP), animated GIF, or short video (MP4/WebM/MOV).');
+      setErrorMsg('Please upload a photo (PNG, JPG, WebP), animated GIF, or video.');
       return;
     }
 
@@ -322,7 +559,7 @@ export const StudioWorkbench: React.FC = () => {
       };
 
       video.onerror = () => {
-        setErrorMsg('Could not decode this video format in your browser. Try MP4, WebM, or GIF.');
+        setErrorMsg('Could not decode this video format. Try MP4, WebM, or GIF.');
         clearObjectUrl();
       };
       return;
@@ -362,17 +599,29 @@ export const StudioWorkbench: React.FC = () => {
 
   const randomizeVibe = () => {
     const pick = AESTHETIC_LIST[Math.floor(Math.random() * AESTHETIC_LIST.length)];
-    const px = Math.floor(Math.random() * 8) + 3;
-    const contrast = Math.floor(Math.random() * 35);
+    const px = Math.floor(Math.random() * 6) + 2;
+    const contrast = Math.floor(Math.random() * 34) + 8;
     setSettings((prev) => ({
       ...prev,
       aesthetic: pick.id,
       pixelSize: px,
       contrast,
-      invert: Math.random() > 0.78,
-      showGrid: Boolean(pick.hasGrid) || Math.random() > 0.7,
+      invert: Math.random() > 0.8,
+      showGrid: Boolean(pick.hasGrid),
     }));
     triggerSnapPulse();
+  };
+
+  const handleInstallPwa = async () => {
+    if (installPromptEvent) {
+      await installPromptEvent.prompt();
+      const choice = await installPromptEvent.userChoice;
+      if (choice.outcome === 'accepted') {
+        setInstallPromptEvent(null);
+      }
+      return;
+    }
+    setShowIosInstallHint((v) => !v);
   };
 
   const inspectCanvasPixel = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -380,21 +629,46 @@ export const StudioWorkbench: React.FC = () => {
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    const x = Math.min(canvas.width - 1, Math.max(0, Math.floor(((e.clientX - rect.left) / rect.width) * canvas.width)));
-    const y = Math.min(canvas.height - 1, Math.max(0, Math.floor(((e.clientY - rect.top) / rect.height) * canvas.height)));
+    const x = Math.min(
+      canvas.width - 1,
+      Math.max(0, Math.floor(((e.clientX - rect.left) / rect.width) * canvas.width))
+    );
+    const y = Math.min(
+      canvas.height - 1,
+      Math.max(0, Math.floor(((e.clientY - rect.top) / rect.height) * canvas.height))
+    );
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const px = ctx.getImageData(x, y, 1, 1).data;
     const hex =
-      '#' +
-      [px[0], px[1], px[2]].map((v) => v.toString(16).padStart(2, '0').toUpperCase()).join('');
+      '#' + [px[0], px[1], px[2]].map((v) => v.toString(16).padStart(2, '0').toUpperCase()).join('');
     const lum = Math.round(((px[0] + px[1] + px[2]) / (3 * 255)) * 100);
     setInspectedPixel({ hex, lum });
   };
 
+  const exportForSocialFormat = async (format: AspectFormatId, label: string) => {
+    const src = activeSourceRef.current;
+    if (!src) return;
+    const tempCanvas = document.createElement('canvas');
+    const customSettings: RenderSettings = { ...settings, aspectFormat: format };
+    // Render crisp high-res version (1080px max width) for social stories/posts
+    renderPixelGreyscale(src, tempCanvas, customSettings, 1080, false);
+    const outcome = await shareOrDownloadCanvas(
+      tempCanvas,
+      `greyscale-${format}-${preset.id}.png`,
+      `greyscale it. — ${label}`
+    );
+    setStatusNotice(
+      outcome === 'shared'
+        ? `Opened share sheet for ${label}!`
+        : `Saved ${label} image (${tempCanvas.width}×${tempCanvas.height})!`
+    );
+    setTimeout(() => setStatusNotice(''), 3000);
+  };
+
   const handleDownloadPng = async () => {
     if (!outputCanvasRef.current) return;
-    await exportCanvasPng(outputCanvasRef.current, `greyscale-${preset.code.toLowerCase()}`);
+    await exportCanvasPng(outputCanvasRef.current, `greyscale-${preset.id}`);
   };
 
   const handleCopyPng = async () => {
@@ -404,19 +678,19 @@ export const StudioWorkbench: React.FC = () => {
       setCopiedPng(true);
       setTimeout(() => setCopiedPng(false), 1800);
     } else {
-      setErrorMsg('Clipboard image copy unavailable on this browser; use Export PNG.');
+      setErrorMsg('Clipboard copy unavailable here; use Export PNG.');
     }
   };
 
   const handleExportAnimatedGif = async () => {
     if (!media || media.kind !== 'video') return;
     const clipEnd = Math.min(media.durationSec || 10, clipStartSec + clipDurationSec);
-    setExportState({ active: true, label: 'Encoding Animated GIF...', pct: 0 });
+    setExportState({ active: true, label: 'Building Animated GIF...', pct: 0 });
     try {
       let blob: Blob;
       if (isGifAnimated && gifSeqRef.current) {
         blob = await exportGifFromFrames(gifSeqRef.current, settings, clipStartSec, clipEnd, (pct) =>
-          setExportState({ active: true, label: 'Encoding Animated GIF...', pct })
+          setExportState({ active: true, label: 'Building Animated GIF...', pct })
         );
       } else if (videoElRef.current) {
         blob = await exportAnimatedGifFromVideo(
@@ -424,12 +698,12 @@ export const StudioWorkbench: React.FC = () => {
           settings,
           clipStartSec,
           clipEnd,
-          (pct) => setExportState({ active: true, label: 'Encoding Animated GIF...', pct })
+          (pct) => setExportState({ active: true, label: 'Building Animated GIF...', pct })
         );
       } else {
         throw new Error('No animated source ready.');
       }
-      downloadBlob(blob, `greyscale-${preset.code.toLowerCase()}.gif`);
+      downloadBlob(blob, `greyscale-${preset.id}.gif`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'GIF export failed.');
     } finally {
@@ -440,16 +714,16 @@ export const StudioWorkbench: React.FC = () => {
   const handleExportWebm = async () => {
     if (!videoElRef.current || !media) return;
     const clipEnd = Math.min(media.durationSec || 10, clipStartSec + clipDurationSec);
-    setExportState({ active: true, label: 'Recording Pixel Video...', pct: 0 });
+    setExportState({ active: true, label: 'Saving Clip (.WebM)...', pct: 0 });
     try {
       const blob = await exportWebmFromVideo(
         videoElRef.current,
         settings,
         clipStartSec,
         clipEnd,
-        (pct) => setExportState({ active: true, label: 'Recording Pixel Video...', pct })
+        (pct) => setExportState({ active: true, label: 'Saving Clip (.WebM)...', pct })
       );
-      downloadBlob(blob, `greyscale-${preset.code.toLowerCase()}.webm`);
+      downloadBlob(blob, `greyscale-${preset.id}.webm`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Video export failed.');
     } finally {
@@ -462,71 +736,127 @@ export const StudioWorkbench: React.FC = () => {
     if (!media) return { cols: 0, rows: 0, total: 0 };
     const w = Math.min(960, media.width);
     const h = Math.round((media.height / media.width) * w);
-    const cols = Math.max(12, Math.floor(w / settings.pixelSize));
-    const rows = Math.max(12, Math.floor(h / settings.pixelSize));
+    const cols = Math.max(16, Math.floor(w / settings.pixelSize));
+    const rows = Math.max(16, Math.floor(h / settings.pixelSize));
     return { cols, rows, total: cols * rows };
   }, [metrics, media, settings.pixelSize]);
 
   const activePalette = settings.invert ? [...preset.palette].reverse() : preset.palette;
   const isOver9000 = gridDimensions.total > 9000;
 
+  const UNIVERSE_PORTALS = [
+    { id: 'gotham', title: 'Gotham Noir', sub: 'Sin City Crimson', Art: GothamCapedArt },
+    { id: 'dora', title: '4D Pocket Portal', sub: 'Upload Photo / Clip', Art: DoraPocketCharacterArt },
+    { id: 'spider', title: 'Spider Lens', sub: 'Live Camera + Dots', Art: SpiderCamHeroArt },
+    { id: 'poke', title: 'Pocket Catch', sub: '1-Bit Sprite Mode', Art: PokeOrbCharacterArt },
+    { id: 'saiyan', title: 'Scouter Visor', sub: 'Matrix Scanline', Art: SaiyanScouterArt },
+    { id: 'bounty', title: 'Bounty Card', sub: 'Dune Infrared + Card', Art: StrawHatWantedArt },
+  ] as const;
+
+  const handleUniversePortalClick = (id: (typeof UNIVERSE_PORTALS)[number]['id']) => {
+    switch (id) {
+      case 'gotham':
+        loadSampleScene('gotham_roof');
+        applyPreset('sin_city');
+        break;
+      case 'dora':
+        fileInputRef.current?.click();
+        break;
+      case 'spider':
+        applyPreset('spider_screentone');
+        startLiveCamera('user');
+        break;
+      case 'poke':
+        loadSampleScene('capsule_desk');
+        applyPreset('atkinson_84');
+        break;
+      case 'saiyan':
+        loadSampleScene('shibuya');
+        applyPreset('matrix_1999');
+        break;
+      case 'bounty':
+        loadSampleScene('manga_moon');
+        setSettings((s) => ({
+          ...s,
+          aesthetic: 'dune_giedi',
+          pixelSize: 2,
+          contrast: 30,
+          frameOverlay: 'trading_card',
+        }));
+        break;
+    }
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8">
-      {/* Top Editorial Masthead with Balanced Hero & Anime Stamps */}
-      <header className="border-b-2 border-[#141414] pb-4 sm:pb-5 mb-4 sm:mb-6 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-        <div className="flex items-start justify-between gap-4">
+      {/* Top Editorial Masthead */}
+      <header className="border-b-2 border-[#141414] pb-4 mb-4 sm:mb-6 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div className="flex items-start justify-between gap-3">
           <div>
-            <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] sm:text-[11px] tracking-[0.16em] uppercase text-[#5E5D58] mb-1.5">
-              <span className="px-2 py-0.5 bg-[#141414] text-[#F4F3EF]">VOL. 01</span>
-              <span>PIXEL-DEX STUDIO</span>
-              <span>/</span>
-              <span className="text-[#FF3B1D] font-semibold">IMG + 1S–10S CLIP</span>
+            <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] sm:text-[11px] tracking-[0.14em] uppercase text-[#5E5D58] mb-1.5">
+              <span className="px-2 py-0.5 bg-[#141414] text-[#F4F3EF]">CAMERA + STUDIO</span>
+              <span>HOLLYWOOD MONOCHROME &amp; PIXEL ART</span>
             </div>
             <h1 className="font-[family-name:var(--font-display)] text-4xl sm:text-6xl lg:text-7xl tracking-tight leading-[0.95] text-[#141414]">
               greyscale <span className="italic">it.</span>
             </h1>
+            <p className="text-xs sm:text-sm text-[#5E5D58] mt-1.5">
+              Turn your live camera, photos, GIFs, or short clips into surreal cinema &amp; pixel editions.
+            </p>
           </div>
 
-          {/* Subtle Comic / Anime Corner Badges on Mobile/Desktop */}
-          <div className="flex items-center gap-1.5 lg:hidden shrink-0 pt-1">
-            <CapsuleOrbStamp className="w-8 h-8" />
-            <GothamSignalStamp className="w-8 h-8" />
-          </div>
+          <button
+            type="button"
+            onClick={handleInstallPwa}
+            className="shrink-0 px-3 py-2 border-2 border-[#141414] bg-[#EAE8E1] hover:bg-[#141414] hover:text-[#F4F3EF] font-mono text-[11px] font-semibold flex items-center gap-1.5 transition-colors"
+          >
+            <Smartphone size={14} />
+            <span className="hidden sm:inline">Install App</span>
+            <span className="sm:hidden">Install</span>
+          </button>
         </div>
 
-        {/* Starter Scenes + Subtle Universe Icons */}
-        <div className="flex flex-col sm:items-end gap-2">
-          <div className="hidden lg:flex items-center gap-2.5 text-[#5E5D58]">
-            <GothamSignalStamp className="w-8 h-8" />
-            <CapsuleOrbStamp className="w-7 h-7" />
-            <SpiderMaskStamp className="w-9 h-7" />
-            <ScouterVisorStamp className="w-12 h-6" />
-          </div>
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-full">
-            <span className="font-mono text-[10px] uppercase tracking-widest text-[#66645E] shrink-0 mr-1">
-              Rolls:
-            </span>
-            {SAMPLE_SCENES.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => loadSampleScene(s.id)}
-                className={`px-2.5 py-1 text-[11px] font-mono border whitespace-nowrap transition-colors shrink-0 ${
-                  media?.kind === 'sample' && media.name === s.label
-                    ? 'border-[#141414] bg-[#141414] text-[#F4F3EF]'
-                    : 'border-[#C9C6BC] bg-[#EAE8E1] text-[#141414] hover:border-[#141414]'
-                }`}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
+        {/* Starter Scenes Bar */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-full">
+          <span className="font-mono text-[10px] uppercase tracking-widest text-[#66645E] shrink-0 mr-1">
+            Try Samples:
+          </span>
+          {SAMPLE_SCENES.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => loadSampleScene(s.id)}
+              className={`px-2.5 py-1 text-[11px] font-mono border whitespace-nowrap transition-colors shrink-0 ${
+                media?.kind === 'sample' && media.name === s.label
+                  ? 'border-[#141414] bg-[#141414] text-[#F4F3EF]'
+                  : 'border-[#C9C6BC] bg-[#EAE8E1] text-[#141414] hover:border-[#141414]'
+              }`}
+            >
+              {s.label}
+            </button>
+          ))}
         </div>
       </header>
 
-      {/* Main 2-Column Workbench: STICKY Viewfinder on BOTH Mobile (top) AND Desktop (left)! */}
+      {showIosInstallHint && (
+        <div className="mb-4 p-3 border-2 border-[#141414] bg-[#EAE8E1] font-mono text-xs flex items-center justify-between gap-3">
+          <span>
+            To install on iPhone/Android or Desktop: open browser menu and tap{' '}
+            <strong>Add to Home Screen</strong> or <strong>Install App</strong>.
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowIosInstallHint(false)}
+            className="underline shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Main 2-Column Workbench (Sticky Viewfinder on BOTH Mobile & Desktop!) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
-        {/* LEFT / MOBILE-STICKY STAGE */}
+        {/* LEFT / MOBILE-STICKY LIVE VIEWFINDER */}
         <div className="lg:col-span-7 sticky top-0 z-30 lg:top-5 space-y-3 bg-[#F4F3EF] lg:bg-transparent pt-1 pb-2 lg:p-0 border-b-2 border-[#141414] lg:border-b-0">
           <div
             onDragOver={(e) => {
@@ -544,22 +874,23 @@ export const StudioWorkbench: React.FC = () => {
               isDraggingOver ? 'ring-4 ring-[#FF3B1D]' : ''
             }`}
           >
-            {/* Viewfinder Status Strip */}
+            {/* Viewfinder Status Bar */}
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2 border-b border-white/15 font-mono text-[10px] sm:text-[11px] text-[#E5E3DB]">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="inline-block w-2 h-2 bg-[#FF3B1D] shrink-0" />
-                <span className="truncate">
-                  {preset.dexNo} {'//'} {preset.name.toUpperCase()}
+                <span
+                  className={`inline-block w-2 h-2 shrink-0 ${
+                    cameraActive ? 'bg-[#FF3B1D] animate-pulse' : 'bg-[#FF3B1D]'
+                  }`}
+                />
+                <span className="truncate font-semibold">
+                  {preset.filmRef.toUpperCase()} ({preset.year}) {'//'} {preset.name}
                 </span>
               </div>
 
-              <div className="flex items-center gap-2.5 text-[#A09E95]">
+              <div className="flex items-center gap-2 text-[#A09E95]">
                 <span className={isOver9000 ? 'text-[#FF3B1D] font-bold' : ''}>
-                  {isOver9000
-                    ? `PWR: ${gridDimensions.total.toLocaleString()} (OVER 9000!)`
-                    : `${gridDimensions.cols}×${gridDimensions.rows} PX`}
+                  {isOver9000 ? 'OVER 9000 PX' : `${gridDimensions.cols}×${gridDimensions.rows}`}
                 </span>
-                {/* Mobile Compact/Expand Preview Toggle */}
                 <button
                   type="button"
                   onClick={() => setMobileExpanded((v) => !v)}
@@ -572,9 +903,9 @@ export const StudioWorkbench: React.FC = () => {
               </div>
             </div>
 
-            {/* Canvas Viewport with Live Split Compare & Pixel Loupe */}
+            {/* Canvas Viewport */}
             <div
-              className={`w-full flex items-center justify-center bg-[#0F0F0E] overflow-hidden select-none relative p-1.5 sm:p-2 transition-all ${
+              className={`w-full flex items-center justify-center bg-[#0B0B0C] overflow-hidden select-none relative p-1.5 sm:p-2 transition-all ${
                 mobileExpanded
                   ? 'min-h-[260px] max-h-[58vh]'
                   : 'min-h-[165px] max-h-[30vh] sm:min-h-[250px] sm:max-h-[40vh]'
@@ -596,9 +927,7 @@ export const StudioWorkbench: React.FC = () => {
                   ref={outputCanvasRef}
                   onMouseMove={inspectCanvasPixel}
                   onMouseLeave={() => setInspectedPixel(null)}
-                  style={{
-                    clipPath: `inset(0 0 0 ${100 - splitPercent}%)`,
-                  }}
+                  style={{ clipPath: `inset(0 0 0 ${100 - splitPercent}%)` }}
                   className="absolute inset-0 w-full h-full object-contain cursor-crosshair"
                 />
 
@@ -608,13 +937,12 @@ export const StudioWorkbench: React.FC = () => {
                     className="absolute top-0 bottom-0 w-[2px] bg-[#FF3B1D] pointer-events-none"
                   >
                     <span className="absolute top-1.5 -translate-x-1/2 bg-[#FF3B1D] text-[#F4F3EF] font-mono text-[9px] px-1 py-0.5 uppercase whitespace-nowrap">
-                      RAW | PX
+                      BEFORE | AFTER
                     </span>
                   </div>
                 )}
               </div>
 
-              {/* Pixel Hex Loupe Pill */}
               {inspectedPixel && (
                 <div className="hidden sm:flex absolute bottom-2 left-2 bg-[#141414]/90 border border-white/25 px-2 py-1 font-mono text-[10px] text-[#F4F3EF] items-center gap-2 pointer-events-none">
                   <span
@@ -622,23 +950,67 @@ export const StudioWorkbench: React.FC = () => {
                     style={{ backgroundColor: inspectedPixel.hex }}
                   />
                   <span>{inspectedPixel.hex}</span>
-                  <span className="text-[#A09E95]">{inspectedPixel.lum}% LUM</span>
+                  <span className="text-[#A09E95]">{inspectedPixel.lum}%</span>
                 </div>
               )}
 
-              {/* Corner Viewfinder Reticles */}
               <span className="absolute top-1.5 left-1.5 w-2.5 h-2.5 border-t border-l border-white/40 pointer-events-none" />
               <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 border-t border-r border-white/40 pointer-events-none" />
               <span className="absolute bottom-1.5 left-1.5 w-2.5 h-2.5 border-b border-l border-white/40 pointer-events-none" />
               <span className="absolute bottom-1.5 right-1.5 w-2.5 h-2.5 border-b border-r border-white/40 pointer-events-none" />
             </div>
 
-            {/* Bottom Viewfinder Controls: Split Slider + Instant Upload Shortcut on Mobile + Play */}
-            <div className="pt-2.5 mt-2.5 border-t border-white/15 flex flex-wrap items-center justify-between gap-2 sm:gap-3 text-[#E5E3DB]">
-              <div className="flex items-center gap-2 flex-1 min-w-[160px]">
+            {/* Live Camera Controls Strip (shown when camera is live!) */}
+            {cameraActive && (
+              <div className="mt-2.5 p-2 bg-[#222220] border border-[#FF3B1D]/60 flex flex-wrap items-center justify-between gap-2 text-[#F4F3EF] font-mono text-xs">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={snapCameraStill}
+                    className="px-3 py-1.5 bg-[#FF3B1D] text-[#F4F3EF] font-semibold flex items-center gap-1.5"
+                  >
+                    <Camera size={13} /> Snap Photo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleRecordCameraClip}
+                    className={`px-3 py-1.5 border flex items-center gap-1.5 ${
+                      isRecordingCam
+                        ? 'bg-[#F4F3EF] text-[#141414] border-[#F4F3EF]'
+                        : 'border-white/30 text-[#F4F3EF]'
+                    }`}
+                  >
+                    {isRecordingCam ? <Square size={11} /> : <Circle size={11} className="text-[#FF3B1D]" />}
+                    {isRecordingCam ? `Stop (${camRecordSeconds}s/10s)` : 'Record Clip'}
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => startLiveCamera(cameraFacing === 'user' ? 'environment' : 'user')}
+                    title="Flip Camera"
+                    className="px-2.5 py-1.5 border border-white/25 text-[#F4F3EF] flex items-center gap-1"
+                  >
+                    <SwitchCamera size={13} /> Flip
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => loadSampleScene('gotham_roof')}
+                    className="px-2.5 py-1.5 border border-white/25 text-[#A09E95] hover:text-white"
+                  >
+                    Exit Cam
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Bottom Viewfinder Controls: Split + Quick Mobile Action Buttons */}
+            <div className="pt-2.5 mt-2.5 border-t border-white/15 flex flex-wrap items-center justify-between gap-2 text-[#E5E3DB]">
+              <div className="flex items-center gap-2 flex-1 min-w-[140px]">
                 <Eye size={13} className="text-[#A09E95] shrink-0" />
-                <span className="font-mono text-[10px] uppercase text-[#A09E95] shrink-0 hidden sm:inline">
-                  Split
+                <span className="font-mono text-[10px] text-[#A09E95] shrink-0 hidden sm:inline">
+                  Before / After
                 </span>
                 <input
                   type="range"
@@ -646,39 +1018,58 @@ export const StudioWorkbench: React.FC = () => {
                   max={100}
                   value={splitPercent}
                   onChange={(e) => setSplitPercent(Number(e.target.value))}
-                  aria-label="Original vs greyscale pixel split slider"
+                  aria-label="Original vs filtered split slider"
                   className="zine-slider w-full"
                 />
                 <span className="font-mono text-[10px] w-8 text-right">{splitPercent}%</span>
               </div>
 
               <div className="flex items-center gap-1.5">
+                {!cameraActive && (
+                  <button
+                    type="button"
+                    onClick={() => startLiveCamera()}
+                    className="px-2.5 py-1 bg-[#FF3B1D] text-[#F4F3EF] font-mono text-[10px] font-semibold uppercase flex items-center gap-1"
+                  >
+                    <Camera size={12} /> Live Cam
+                  </button>
+                )}
                 {media?.kind === 'video' && (
                   <button
                     type="button"
                     onClick={() => setIsPlaying((p) => !p)}
-                    className="px-2.5 py-1 bg-[#F4F3EF] text-[#141414] font-mono text-[11px] font-semibold flex items-center gap-1 hover:bg-[#FF3B1D] hover:text-[#F4F3EF] transition-colors"
+                    className="px-2.5 py-1 bg-[#F4F3EF] text-[#141414] font-mono text-[10px] font-semibold flex items-center gap-1"
                   >
-                    {isPlaying ? <Pause size={12} /> : <Play size={12} />}
+                    {isPlaying ? <Pause size={11} /> : <Play size={11} />}
                     {isPlaying ? 'Pause' : 'Play'}
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="lg:hidden px-2.5 py-1 bg-[#FF3B1D] text-[#F4F3EF] font-mono text-[10px] font-semibold uppercase flex items-center gap-1"
+                  className="lg:hidden px-2.5 py-1 border border-white/30 text-[#F4F3EF] font-mono text-[10px] flex items-center gap-1"
                 >
-                  <Upload size={11} /> Media
-                </button>
-                <button
-                  type="button"
-                  onClick={randomizeVibe}
-                  title="Shuffle Aesthetic (Capsule Roll)"
-                  className="lg:hidden px-2 py-1 border border-white/25 text-[#F4F3EF] font-mono text-[10px] flex items-center gap-1"
-                >
-                  <Shuffle size={11} />
+                  <Upload size={11} /> Upload
                 </button>
               </div>
+            </div>
+
+            {/* Mobile Quick Look Strip right under sticky viewfinder */}
+            <div className="lg:hidden flex gap-1.5 overflow-x-auto pt-2 mt-2 border-t border-white/10">
+              {AESTHETIC_LIST.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => applyPreset(item.id)}
+                  className={`px-2 py-1 font-mono text-[10px] whitespace-nowrap shrink-0 border ${
+                    settings.aesthetic === item.id
+                      ? 'bg-[#F4F3EF] text-[#141414] border-[#F4F3EF] font-bold'
+                      : 'bg-transparent text-[#A09E95] border-white/20'
+                  }`}
+                >
+                  {item.filmRef}
+                </button>
+              ))}
             </div>
 
             {/* 1s - 10s Capture Window Trimmer */}
@@ -687,7 +1078,7 @@ export const StudioWorkbench: React.FC = () => {
                 <div className="flex items-center justify-between font-mono text-[10px] text-[#E5E3DB]">
                   <span className="flex items-center gap-1.5">
                     <Scissors size={12} className="text-[#FF3B1D]" />
-                    {(media.durationSec || 0).toFixed(1)}s source — 10s Loop Slice
+                    {(media.durationSec || 0).toFixed(1)}s clip — Select 10s loop
                   </span>
                   <span>
                     {clipStartSec.toFixed(1)}s →{' '}
@@ -711,37 +1102,46 @@ export const StudioWorkbench: React.FC = () => {
             )}
           </div>
 
-          {/* Desktop Anywhere-Door Upload Portal (shown below viewfinder on lg+, accessible via bottom/top on mobile too) */}
+          {/* Desktop Upload & Live Camera Portal */}
           <div className="hidden lg:flex border-2 border-[#141414] bg-[#EAE8E1] p-4 items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
-              <AnywhereDoorStamp className="w-14 h-16 shrink-0" />
+              <DoraPocketCharacterArt className="w-20 h-16 shrink-0" />
               <div>
                 <div className="font-mono text-[10px] uppercase tracking-widest text-[#FF3B1D] font-semibold">
-                  4D POCKET PORTAL // STEP THROUGH
+                  STEP THROUGH // UPLOAD OR GO LIVE
                 </div>
                 <h2 className="font-semibold text-sm text-[#141414]">
-                  Drop any photo, GIF, or 1–10s clip here
+                  Drop any photo, GIF, or 1–10s video — or open your camera
                 </h2>
                 <p className="text-xs text-[#5E5D58] mt-0.5">
-                  100% browser-rendered — zero uploads to any server.
+                  Processed 100% locally on your device. Nothing leaves your browser.
                 </p>
-                {errorMsg && (
-                  <p className="text-xs font-mono text-[#FF3B1D] mt-1 font-medium">{errorMsg}</p>
+                {errorMsg && <p className="text-xs font-mono text-[#FF3B1D] mt-1 font-medium">{errorMsg}</p>}
+                {statusNotice && (
+                  <p className="text-xs font-mono text-[#141414] mt-1 font-semibold">{statusNotice}</p>
                 )}
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="px-5 py-3 bg-[#141414] hover:bg-[#FF3B1D] text-[#F4F3EF] font-mono text-xs uppercase tracking-wider font-semibold flex items-center gap-2 transition-colors shrink-0 cursor-pointer"
-            >
-              <Upload size={14} /> Upload Media
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => (cameraActive ? stopCameraStream() : startLiveCamera())}
+                className="px-4 py-3 bg-[#FF3B1D] hover:bg-[#141414] text-[#F4F3EF] font-mono text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer"
+              >
+                <Camera size={14} /> {cameraActive ? 'Stop Cam' : 'Live Camera'}
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="px-4 py-3 bg-[#141414] hover:bg-[#FF3B1D] text-[#F4F3EF] font-mono text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer"
+              >
+                <Upload size={14} /> Upload
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Hidden Shared File Input */}
         <input
           ref={fileInputRef}
           type="file"
@@ -754,43 +1154,28 @@ export const StudioWorkbench: React.FC = () => {
           className="hidden"
         />
 
-        {/* RIGHT / SCROLLABLE CONTROLS DECK */}
+        {/* RIGHT / CONTROLS DECK */}
         <aside className="lg:col-span-5 space-y-4">
-          {/* Mobile Dropzone Card (underneath sticky viewfinder so user can upload anytime) */}
-          <div className="lg:hidden border-2 border-[#141414] bg-[#EAE8E1] p-3.5 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <AnywhereDoorStamp className="w-10 h-12 shrink-0" />
-              <div className="min-w-0">
-                <div className="font-mono text-[9px] uppercase tracking-widest text-[#FF3B1D] font-bold">
-                  4D POCKET PORTAL
-                </div>
-                <div className="text-xs font-semibold text-[#141414] truncate">
-                  Photo, GIF, or 1–10s clip
-                </div>
-                {errorMsg && <p className="text-[11px] font-mono text-[#FF3B1D] mt-0.5">{errorMsg}</p>}
-              </div>
+          {/* Mobile Notices */}
+          {(errorMsg || statusNotice) && (
+            <div className="lg:hidden border-2 border-[#141414] bg-[#EAE8E1] px-3 py-2 font-mono text-xs">
+              {errorMsg && <span className="text-[#FF3B1D]">{errorMsg}</span>}
+              {statusNotice && <span className="text-[#141414] font-semibold">{statusNotice}</span>}
             </div>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="px-3.5 py-2.5 bg-[#141414] text-[#F4F3EF] font-mono text-[11px] font-semibold shrink-0 flex items-center gap-1.5"
-            >
-              <Upload size={13} /> Upload
-            </button>
-          </div>
+          )}
 
-          {/* 1. Pixel-Dex Aesthetic Selector */}
+          {/* 1. Hollywood Cinematography & Pixel Looks */}
           <div className="border-2 border-[#141414] bg-[#F4F3EF] p-4 shadow-[5px_5px_0_#141414]">
             <div className="flex items-center justify-between border-b border-[#D4D1C7] pb-2.5 mb-3">
-              <span className="font-mono text-[11px] uppercase tracking-[0.16em] font-semibold flex items-center gap-2">
-                Pixel-Dex ({AESTHETIC_LIST.length} Looks)
+              <span className="font-mono text-[11px] uppercase tracking-[0.14em] font-semibold">
+                1. Cinema &amp; Pixel Looks ({AESTHETIC_LIST.length})
               </span>
               <button
                 type="button"
                 onClick={randomizeVibe}
                 className="font-mono text-[11px] flex items-center gap-1 px-2.5 py-1 border border-[#141414] hover:bg-[#141414] hover:text-[#F4F3EF] transition-colors"
               >
-                <Shuffle size={12} /> Random
+                <Shuffle size={12} /> Surprise Me
               </button>
             </div>
 
@@ -809,16 +1194,14 @@ export const StudioWorkbench: React.FC = () => {
                     }`}
                   >
                     <div className="flex items-center justify-between font-mono text-[10px]">
-                      <span className={active ? 'text-[#FF3B1D]' : 'text-[#66645E]'}>
-                        {item.dexNo}
+                      <span className={active ? 'text-[#FF3B1D] font-bold' : 'text-[#66645E]'}>
+                        {item.filmRef}
                       </span>
-                      <span className="opacity-70">{item.code}</span>
+                      <span className="opacity-65">{item.year}</span>
                     </div>
-                    <div className="font-semibold text-xs sm:text-sm mt-0.5 truncate">
-                      {item.name}
-                    </div>
-                    <div className="font-mono text-[9px] opacity-65 truncate mt-0.5">
-                      {item.nodHint}
+                    <div className="font-semibold text-xs sm:text-sm mt-0.5 truncate">{item.name}</div>
+                    <div className="font-mono text-[9px] opacity-70 truncate mt-0.5">
+                      {item.moodTag}
                     </div>
                   </button>
                 );
@@ -830,16 +1213,188 @@ export const StudioWorkbench: React.FC = () => {
             </p>
           </div>
 
-          {/* 2. Frame Stamp & Collectible Hero Card Builder */}
-          <div className="border-2 border-[#141414] bg-[#F4F3EF] p-4 space-y-3">
+          {/* 2. Detail & Tone (with 1-Click Texture Density Buttons!) */}
+          <div className="border-2 border-[#141414] bg-[#F4F3EF] p-4 space-y-3.5">
             <div className="flex items-center justify-between border-b border-[#D4D1C7] pb-2">
-              <span className="font-mono text-[11px] uppercase tracking-[0.16em] font-semibold flex items-center gap-1.5">
-                <Layers size={13} /> Frame Stamp &amp; Card Mode
+              <span className="font-mono text-[11px] uppercase tracking-[0.14em] font-semibold">
+                2. Detail &amp; Tone
               </span>
-              <span className="font-mono text-[10px] text-[#66645E]">BAKED IN EXPORT</span>
+              <button
+                type="button"
+                onClick={() => setSettings(DEFAULT_SETTINGS)}
+                className="font-mono text-[10px] text-[#66645E] hover:text-[#141414] flex items-center gap-1"
+              >
+                <RotateCcw size={11} /> Reset
+              </button>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
+            {/* Instant Texture Density Pills */}
+            <div className="grid grid-cols-3 gap-1.5">
+              {[
+                { label: 'Fine Film (2px)', size: 2 },
+                { label: 'Crisp Pixel (5px)', size: 5 },
+                { label: '8-Bit Retro (10px)', size: 10 },
+              ].map((t) => (
+                <button
+                  key={t.size}
+                  type="button"
+                  onClick={() => setSettings((s) => ({ ...s, pixelSize: t.size }))}
+                  className={`py-1.5 px-2 font-mono text-[10px] border transition-colors ${
+                    settings.pixelSize === t.size
+                      ? 'border-[#141414] bg-[#141414] text-[#F4F3EF]'
+                      : 'border-[#C9C6BC] bg-[#EAE8E1] text-[#141414] hover:border-[#141414]'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {[
+              {
+                label: 'Pixel Size',
+                value: settings.pixelSize,
+                unit: 'px',
+                min: 1,
+                max: 24,
+                onChange: (v: number) => setSettings((s) => ({ ...s, pixelSize: v })),
+              },
+              {
+                label: 'Shadow Depth',
+                value: settings.contrast,
+                unit: '',
+                min: -40,
+                max: 60,
+                onChange: (v: number) => setSettings((s) => ({ ...s, contrast: v })),
+              },
+              {
+                label: 'Brightness',
+                value: settings.brightness,
+                unit: '',
+                min: -35,
+                max: 35,
+                onChange: (v: number) => setSettings((s) => ({ ...s, brightness: v })),
+              },
+              {
+                label: 'Film Grain',
+                value: settings.grain,
+                unit: '',
+                min: 0,
+                max: 35,
+                onChange: (v: number) => setSettings((s) => ({ ...s, grain: v })),
+              },
+            ].map((ctrl) => (
+              <div key={ctrl.label} className="space-y-1">
+                <div className="flex justify-between font-mono text-xs">
+                  <span>{ctrl.label}</span>
+                  <span className="font-semibold">
+                    {ctrl.value}
+                    {ctrl.unit}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={ctrl.min}
+                  max={ctrl.max}
+                  value={ctrl.value}
+                  onChange={(e) => ctrl.onChange(Number(e.target.value))}
+                  className="zine-slider w-full"
+                />
+              </div>
+            ))}
+
+            <div className="grid grid-cols-3 gap-1.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setSettings((s) => ({ ...s, invert: !s.invert }))}
+                className={`py-2 px-2 font-mono text-[11px] border transition-colors ${
+                  settings.invert
+                    ? 'border-[#141414] bg-[#141414] text-[#F4F3EF]'
+                    : 'border-[#C9C6BC] bg-[#EAE8E1] text-[#141414]'
+                }`}
+              >
+                Invert: {settings.invert ? 'ON' : 'OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSettings((s) => ({ ...s, showGrid: !s.showGrid }))}
+                className={`py-2 px-2 font-mono text-[11px] border transition-colors ${
+                  settings.showGrid
+                    ? 'border-[#141414] bg-[#141414] text-[#F4F3EF]'
+                    : 'border-[#C9C6BC] bg-[#EAE8E1] text-[#141414]'
+                }`}
+              >
+                Grid: {settings.showGrid ? 'ON' : 'OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSettings((s) => ({ ...s, blueprintCoords: !s.blueprintCoords }))}
+                className={`py-2 px-2 font-mono text-[11px] border flex items-center justify-center gap-1 transition-colors ${
+                  settings.blueprintCoords
+                    ? 'border-[#141414] bg-[#141414] text-[#F4F3EF]'
+                    : 'border-[#C9C6BC] bg-[#EAE8E1] text-[#141414]'
+                }`}
+              >
+                <Grid3X3 size={11} /> Ruler
+              </button>
+            </div>
+          </div>
+
+          {/* 3. Format, Framing & Collectible Card */}
+          <div className="border-2 border-[#141414] bg-[#F4F3EF] p-4 space-y-3">
+            <div className="flex items-center justify-between border-b border-[#D4D1C7] pb-2">
+              <span className="font-mono text-[11px] uppercase tracking-[0.14em] font-semibold flex items-center gap-1.5">
+                <Layers size={13} /> 3. Social Crop &amp; Frame
+              </span>
+              {settings.aspectFormat !== 'original' && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSettings((s) => ({
+                      ...s,
+                      fitMode: s.fitMode === 'matte' ? 'crop' : 'matte',
+                    }))
+                  }
+                  className="font-mono text-[10px] px-2 py-0.5 border border-[#141414] bg-[#EAE8E1]"
+                >
+                  Fit: {settings.fitMode === 'matte' ? 'Cinema Matte' : 'Fill Frame'}
+                </button>
+              )}
+            </div>
+
+            {/* Social Aspect Ratio Selector with Icons */}
+            <div className="grid grid-cols-2 gap-1.5">
+              {ASPECT_FORMATS.map((fmt) => {
+                const active = settings.aspectFormat === fmt.id;
+                return (
+                  <button
+                    key={fmt.id}
+                    type="button"
+                    onClick={() => setSettings((s) => ({ ...s, aspectFormat: fmt.id }))}
+                    className={`p-2 font-mono text-[11px] border flex items-center justify-between transition-colors ${
+                      active
+                        ? 'border-[#141414] bg-[#141414] text-[#F4F3EF]'
+                        : 'border-[#C9C6BC] bg-[#EAE8E1] text-[#141414] hover:border-[#141414]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 truncate">
+                      {(fmt.id === 'ig_story' || fmt.id === 'ig_post') && (
+                        <InstagramIcon className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      {fmt.id === 'wa_status' && <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />}
+                      {fmt.id === 'original' && <ImageIcon className="w-3.5 h-3.5 shrink-0" />}
+                      <span className="truncate">{fmt.label}</span>
+                    </span>
+                    <span className={active ? 'text-[#FF3B1D] text-[10px]' : 'text-[#66645E] text-[10px]'}>
+                      {fmt.ratioText}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Frame Stamps */}
+            <div className="flex flex-wrap gap-1.5 pt-1">
               {FRAME_OVERLAYS.map((ov) => {
                 const active = settings.frameOverlay === ov.id;
                 return (
@@ -876,7 +1431,7 @@ export const StudioWorkbench: React.FC = () => {
                 </div>
                 <div>
                   <label className="block font-mono text-[10px] text-[#5E5D58] mb-1">
-                    POWER / BADGE
+                    LEVEL / BADGE
                   </label>
                   <input
                     type="text"
@@ -890,118 +1445,11 @@ export const StudioWorkbench: React.FC = () => {
             )}
           </div>
 
-          {/* 3. Optical Calibration & Symbiote / Blueprint Toggles */}
-          <div className="border-2 border-[#141414] bg-[#F4F3EF] p-4 space-y-3.5">
-            <div className="flex items-center justify-between border-b border-[#D4D1C7] pb-2">
-              <span className="font-mono text-[11px] uppercase tracking-[0.16em] font-semibold">
-                Optical Calibration
-              </span>
-              <button
-                type="button"
-                onClick={() => setSettings(DEFAULT_SETTINGS)}
-                className="font-mono text-[10px] text-[#66645E] hover:text-[#141414] flex items-center gap-1"
-              >
-                <RotateCcw size={11} /> Reset
-              </button>
-            </div>
-
-            {[
-              {
-                label: 'Pixel Scale',
-                value: settings.pixelSize,
-                unit: 'px',
-                min: 2,
-                max: 24,
-                onChange: (v: number) => setSettings((s) => ({ ...s, pixelSize: v })),
-              },
-              {
-                label: 'Contrast Crush',
-                value: settings.contrast,
-                unit: '',
-                min: -40,
-                max: 60,
-                onChange: (v: number) => setSettings((s) => ({ ...s, contrast: v })),
-              },
-              {
-                label: 'Exposure',
-                value: settings.brightness,
-                unit: '',
-                min: -35,
-                max: 35,
-                onChange: (v: number) => setSettings((s) => ({ ...s, brightness: v })),
-              },
-              {
-                label: 'Paper Grain',
-                value: settings.grain,
-                unit: '',
-                min: 0,
-                max: 35,
-                onChange: (v: number) => setSettings((s) => ({ ...s, grain: v })),
-              },
-            ].map((ctrl) => (
-              <div key={ctrl.label} className="space-y-1">
-                <div className="flex justify-between font-mono text-xs">
-                  <span>{ctrl.label}</span>
-                  <span className="font-semibold">
-                    {ctrl.value}
-                    {ctrl.unit}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={ctrl.min}
-                  max={ctrl.max}
-                  value={ctrl.value}
-                  onChange={(e) => ctrl.onChange(Number(e.target.value))}
-                  className="zine-slider w-full"
-                />
-              </div>
-            ))}
-
-            <div className="grid grid-cols-3 gap-1.5 pt-2">
-              <button
-                type="button"
-                onClick={() => setSettings((s) => ({ ...s, invert: !s.invert }))}
-                className={`py-2 px-2 font-mono text-[11px] border transition-colors ${
-                  settings.invert
-                    ? 'border-[#141414] bg-[#141414] text-[#F4F3EF]'
-                    : 'border-[#C9C6BC] bg-[#EAE8E1] text-[#141414] hover:border-[#141414]'
-                }`}
-              >
-                Symbiote: {settings.invert ? 'ON' : 'OFF'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setSettings((s) => ({ ...s, showGrid: !s.showGrid }))}
-                className={`py-2 px-2 font-mono text-[11px] border transition-colors ${
-                  settings.showGrid
-                    ? 'border-[#141414] bg-[#141414] text-[#F4F3EF]'
-                    : 'border-[#C9C6BC] bg-[#EAE8E1] text-[#141414] hover:border-[#141414]'
-                }`}
-              >
-                Grid: {settings.showGrid ? 'ON' : 'OFF'}
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setSettings((s) => ({ ...s, blueprintCoords: !s.blueprintCoords }))
-                }
-                className={`py-2 px-2 font-mono text-[11px] border transition-colors flex items-center justify-center gap-1 ${
-                  settings.blueprintCoords
-                    ? 'border-[#141414] bg-[#141414] text-[#F4F3EF]'
-                    : 'border-[#C9C6BC] bg-[#EAE8E1] text-[#141414] hover:border-[#141414]'
-                }`}
-              >
-                <Grid3X3 size={11} /> Ruler
-              </button>
-            </div>
-          </div>
-
-          {/* 4. Brick / Perler Bead / Shade Blueprint Spec + Export Deck */}
+          {/* 4. Export & Direct Social Format Download/Share */}
           <div className="border-2 border-[#141414] bg-[#EAE8E1] p-4 space-y-3">
             <div className="flex items-center justify-between font-mono text-[10px] text-[#5E5D58]">
               <span className="flex items-center gap-1">
-                <Crosshair size={11} /> SHADE BLUEPRINT ({activePalette.length} TONES)
+                <Crosshair size={11} /> PALETTE ({activePalette.length} SHADES)
               </span>
               <div className="flex border border-[#141414]">
                 {activePalette.map((rgb, idx) => (
@@ -1014,7 +1462,6 @@ export const StudioWorkbench: React.FC = () => {
               </div>
             </div>
 
-            {/* Live Block Count per Greyscale Shade (great for beads / Minecraft / sprite makers!) */}
             {metrics && metrics.shades.length > 0 && (
               <div className="grid grid-cols-2 gap-1.5 bg-[#F4F3EF] border border-[#C9C6BC] p-2 font-mono text-[10px]">
                 {metrics.shades.slice(0, 6).map((sh) => (
@@ -1049,52 +1496,82 @@ export const StudioWorkbench: React.FC = () => {
               </div>
             )}
 
+            {/* Quick 1-Tap Social Ready Exports */}
+            <div className="space-y-1.5">
+              <div className="font-mono text-[10px] uppercase tracking-wider text-[#5E5D58] flex items-center gap-1">
+                <Share2 size={11} /> Ready-to-Post Social Formats
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => exportForSocialFormat('ig_story', 'Instagram Story')}
+                  className="py-2.5 px-3 bg-[#141414] hover:bg-[#FF3B1D] text-[#F4F3EF] font-mono text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <InstagramIcon className="w-3.5 h-3.5" /> IG Story
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportForSocialFormat('ig_post', 'Instagram Post')}
+                  className="py-2.5 px-3 bg-[#141414] hover:bg-[#FF3B1D] text-[#F4F3EF] font-mono text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <InstagramIcon className="w-3.5 h-3.5" /> IG Post
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportForSocialFormat('wa_status', 'WhatsApp Status')}
+                  className="py-2.5 px-3 bg-[#141414] hover:bg-[#FF3B1D] text-[#F4F3EF] font-mono text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <WhatsAppIcon className="w-3.5 h-3.5" /> WA Status
+                </button>
+              </div>
+            </div>
+
             {media?.kind === 'video' ? (
-              <div className="space-y-2">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="space-y-2 pt-1">
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     disabled={exportState.active}
                     onClick={handleExportAnimatedGif}
-                    className="py-3 px-4 bg-[#141414] hover:bg-[#FF3B1D] disabled:opacity-50 text-[#F4F3EF] font-mono text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                    className="py-2.5 px-3 bg-[#F4F3EF] hover:bg-[#141414] hover:text-[#F4F3EF] border-2 border-[#141414] text-[#141414] font-mono text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
                   >
-                    <Film size={14} /> Export GIF
+                    <Film size={14} /> Save GIF
                   </button>
                   {!isGifAnimated && (
                     <button
                       type="button"
                       disabled={exportState.active}
                       onClick={handleExportWebm}
-                      className="py-3 px-4 bg-[#F4F3EF] hover:bg-[#141414] hover:text-[#F4F3EF] disabled:opacity-50 border-2 border-[#141414] text-[#141414] font-mono text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                      className="py-2.5 px-3 bg-[#F4F3EF] hover:bg-[#141414] hover:text-[#F4F3EF] border-2 border-[#141414] text-[#141414] font-mono text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
                     >
-                      <Download size={14} /> Export WebM
+                      <Download size={14} /> Save Video
                     </button>
                   )}
                 </div>
                 <button
                   type="button"
                   onClick={handleDownloadPng}
-                  className="w-full py-2 border border-[#141414] bg-transparent hover:bg-[#141414] hover:text-[#F4F3EF] font-mono text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+                  className="w-full py-2 border border-[#141414] font-mono text-[11px] flex items-center justify-center gap-1.5 hover:bg-[#141414] hover:text-[#F4F3EF] transition-colors"
                 >
-                  <ImageIcon size={13} /> Grab Current Frame (.PNG)
+                  <ImageIcon size={13} /> Save Still Frame (.PNG)
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2 pt-1">
                 <button
                   type="button"
                   onClick={handleDownloadPng}
-                  className="py-3 px-4 bg-[#141414] hover:bg-[#FF3B1D] text-[#F4F3EF] font-mono text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                  className="py-2.5 px-3 bg-[#F4F3EF] hover:bg-[#141414] hover:text-[#F4F3EF] border-2 border-[#141414] text-[#141414] font-mono text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
                 >
-                  <Download size={14} /> Export PNG
+                  <Download size={14} /> Save PNG
                 </button>
                 <button
                   type="button"
                   onClick={handleCopyPng}
-                  className="py-3 px-4 bg-[#F4F3EF] hover:bg-[#141414] hover:text-[#F4F3EF] border-2 border-[#141414] text-[#141414] font-mono text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                  className="py-2.5 px-3 bg-[#F4F3EF] hover:bg-[#141414] hover:text-[#F4F3EF] border-2 border-[#141414] text-[#141414] font-mono text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
                 >
                   {copiedPng ? <Check size={14} /> : <Copy size={14} />}
-                  {copiedPng ? 'Copied!' : 'Copy PNG'}
+                  {copiedPng ? 'Copied!' : 'Copy Image'}
                 </button>
               </div>
             )}
@@ -1102,7 +1579,45 @@ export const StudioWorkbench: React.FC = () => {
         </aside>
       </div>
 
-      {/* Live 10-Roll Pixel-Dex Darkroom Contact Sheet */}
+      {/* Character & Universe Interactive Portals Strip */}
+      <section className="mt-8 border-t-2 border-[#141414] pt-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <span className="font-mono text-[11px] uppercase tracking-[0.18em] font-semibold">
+              Universe Shortcuts
+            </span>
+            <p className="text-xs text-[#5E5D58] mt-0.5">
+              Tap any character scene to load its signature monochrome style or open the camera.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          {UNIVERSE_PORTALS.map((card) => {
+            const Art = card.Art;
+            return (
+              <button
+                key={card.id}
+                type="button"
+                onClick={() => handleUniversePortalClick(card.id)}
+                className="group text-left border-2 border-[#141414] bg-[#F4F3EF] hover:bg-[#EAE8E1] p-3 flex flex-col justify-between gap-2 transition-transform hover:-translate-y-0.5 hover:shadow-[4px_4px_0_#141414]"
+              >
+                <div className="h-20 flex items-center justify-center">
+                  <Art className="max-h-full w-auto" />
+                </div>
+                <div>
+                  <div className="font-semibold text-xs text-[#141414] group-hover:text-[#FF3B1D] transition-colors">
+                    {card.title}
+                  </div>
+                  <div className="font-mono text-[10px] text-[#66645E] truncate">{card.sub}</div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Live 10-Film Cinema Contact Sheet */}
       <ContactSheet
         sourceRef={activeSourceRef}
         sourceVersion={sourceVersion}
@@ -1110,23 +1625,27 @@ export const StudioWorkbench: React.FC = () => {
         onSelectAesthetic={applyPreset}
       />
 
-      {/* Tactile Editorial Footer with Subtle Universe Stencils */}
+      {/* Footer */}
       <footer className="mt-10 pt-6 border-t border-[#C9C6BC] flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#5E5D58]">
         <div className="flex items-center gap-3">
           <PixelCatStamp className="w-9 h-9 shrink-0" />
           <div className="font-mono text-[11px]">
-            <div className="text-[#141414] font-semibold">greyscale it. {'//'} darkroom zine</div>
-            <div>Zero server uploads • Pure canvas pixel shaders</div>
+            <div className="text-[#141414] font-semibold">greyscale it. {'//'} cinema &amp; pixel lab</div>
+            <div>Installable PWA • Zero server uploads • 100% in-browser</div>
           </div>
         </div>
-
-        <div className="flex items-center gap-3">
-          <DisposableCamArt className="w-12 h-8 hidden sm:block" />
-          <CassetteLoopArt className="w-12 h-8 hidden sm:block" />
-          <HandheldConsoleArt className="w-8 h-10" />
-          <div className="font-mono text-[10px] uppercase tracking-wider text-right">
-            <div>PNG / JPG / WebP</div>
-            <div>Animated GIF &amp; 1s–10s Clip</div>
+        <div className="font-mono text-[10px] uppercase tracking-wider text-center sm:text-right space-y-0.5">
+          <div>Live Camera • IG Story • IG Post • WhatsApp Status</div>
+          <div className="normal-case tracking-normal text-[11px] text-[#5E5D58]">
+            crafted in frames by{' '}
+            <a
+              href="https://github.com/n1shchay-x"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[#141414] font-semibold underline decoration-[#FF3B1D] underline-offset-2 hover:text-[#FF3B1D] transition-colors"
+            >
+              nishchay.js
+            </a>
           </div>
         </div>
       </footer>

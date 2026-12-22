@@ -22,15 +22,27 @@ const plexMono = IBM_Plex_Mono({
 });
 
 export const viewport: Viewport = {
-  themeColor: '#F4F3EF',
+  themeColor: '#141414',
   width: 'device-width',
   initialScale: 1,
+  viewportFit: 'cover',
 };
 
 export const metadata: Metadata = {
-  title: 'greyscale it. — Tactile Pixel & Dithering Lab',
+  title: 'greyscale it. — Cinema & Pixel Camera Studio',
   description:
-    'Drop any photo, GIF, or 1–10s clip and render iconic greyscale pixel aesthetics right in your browser.',
+    'Live camera, photos, GIFs & short clips transformed into surreal Hollywood cinematography and pixel-art monochrome.',
+  authors: [{ name: 'nishchay.js', url: 'https://github.com/n1shchay-x' }],
+  manifest: '/manifest.webmanifest',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'greyscale it.',
+  },
+  icons: {
+    icon: '/icon-192.png',
+    apple: '/icon-192.png',
+  },
 };
 
 export default function RootLayout({

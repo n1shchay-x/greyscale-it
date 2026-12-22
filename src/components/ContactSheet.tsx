@@ -16,13 +16,13 @@ const SheetThumb: React.FC<{
   sourceRef: React.RefObject<HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | null>;
   sourceVersion: number;
   presetId: AestheticId;
-  dexNo: string;
-  code: string;
+  filmRef: string;
+  year: string;
   name: string;
   active: boolean;
   baseSettings: RenderSettings;
   onSelect: () => void;
-}> = ({ sourceRef, sourceVersion, presetId, dexNo, code, name, active, baseSettings, onSelect }) => {
+}> = ({ sourceRef, sourceVersion, presetId, filmRef, year, name, active, baseSettings, onSelect }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -37,9 +37,10 @@ const SheetThumb: React.FC<{
       {
         ...baseSettings,
         aesthetic: presetId,
-        pixelSize: Math.max(3, Math.round(baseSettings.pixelSize * 0.7)),
+        pixelSize: Math.max(2, Math.round(baseSettings.pixelSize * 0.7)),
         blueprintCoords: false,
         frameOverlay: 'none',
+        aspectFormat: 'original',
       },
       220,
       false
@@ -60,7 +61,7 @@ const SheetThumb: React.FC<{
     <button
       type="button"
       onClick={onSelect}
-      className={`group text-left border transition-transform shrink-0 w-36 sm:w-40 p-2 bg-[#F4F3EF] ${
+      className={`group text-left border transition-transform shrink-0 w-36 sm:w-44 p-2 bg-[#F4F3EF] ${
         active
           ? 'border-[#141414] bg-[#E8E6DE] shadow-[3px_3px_0_#141414] -translate-y-0.5'
           : 'border-[#C9C6BC] hover:border-[#141414]'
@@ -70,10 +71,10 @@ const SheetThumb: React.FC<{
         <canvas ref={canvasRef} className="w-full h-full object-contain" />
       </div>
       <div className="flex items-center justify-between font-mono text-[10px]">
-        <span className={active ? 'text-[#FF3B1D] font-semibold' : 'text-[#66645E]'}>
-          {dexNo} {'//'} {code}
+        <span className={active ? 'text-[#FF3B1D] font-semibold truncate' : 'text-[#66645E] truncate'}>
+          {filmRef} ({year})
         </span>
-        {active && <span className="w-1.5 h-1.5 bg-[#FF3B1D]" />}
+        {active && <span className="w-1.5 h-1.5 bg-[#FF3B1D] shrink-0" />}
       </div>
       <div className="text-xs font-semibold text-[#141414] truncate mt-0.5">{name}</div>
     </button>
@@ -91,14 +92,14 @@ export const ContactSheet: React.FC<ContactSheetProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2">
           <span className="font-mono text-[11px] uppercase tracking-[0.18em] font-semibold">
-            Pixel-Dex Contact Sheet
+            Cinema Contact Sheet
           </span>
           <span className="font-mono text-[10px] px-1.5 py-0.5 bg-[#141414] text-[#F4F3EF]">
-            {AESTHETIC_LIST.length} ROLLS
+            {AESTHETIC_LIST.length} FILM STOCKS
           </span>
         </div>
         <span className="font-mono text-[11px] text-[#66645E]">
-          Tap any frame to swap aesthetic
+          Click any strip to switch look
         </span>
       </div>
 
@@ -109,8 +110,8 @@ export const ContactSheet: React.FC<ContactSheetProps> = ({
             sourceRef={sourceRef}
             sourceVersion={sourceVersion}
             presetId={preset.id}
-            dexNo={preset.dexNo}
-            code={preset.code}
+            filmRef={preset.filmRef}
+            year={preset.year}
             name={preset.name}
             active={settings.aesthetic === preset.id}
             baseSettings={settings}

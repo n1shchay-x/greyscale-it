@@ -1,4 +1,4 @@
-import { AESTHETICS } from '@/lib/aesthetics';
+import { AESTHETICS, ASPECT_FORMATS } from '@/lib/aesthetics';
 import type { RenderMetrics, RenderSettings, ShadeStat } from '@/types/pixel';
 
 const BAYER_4X4 = [
@@ -10,6 +10,8 @@ const BAYER_4X4 = [
 
 let sampleCanvas: HTMLCanvasElement | null = null;
 let sampleCtx: CanvasRenderingContext2D | null = null;
+let composeCanvas: HTMLCanvasElement | null = null;
+let composeCtx: CanvasRenderingContext2D | null = null;
 
 function getSampleBuffer(cols: number, rows: number): CanvasRenderingContext2D | null {
   if (typeof document === 'undefined') return null;
@@ -22,6 +24,94 @@ function getSampleBuffer(cols: number, rows: number): CanvasRenderingContext2D |
     sampleCanvas.height = rows;
   }
   return sampleCtx;
+}
+
+export function composeAspectSource(
+  source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement,
+  settings: RenderSettings,
+  maxRenderWidth = 960
+): {
+  canvas: HTMLCanvasElement | HTMLImageElement | HTMLVideoElement;
+  outW: number;
+  outH: number;
+} {
+  const srcW =
+    source instanceof HTMLVideoElement
+      ? source.videoWidth
+      : source instanceof HTMLImageElement
+      ? source.naturalWidth || source.width
+      : source.width;
+  const srcH =
+    source instanceof HTMLVideoElement
+      ? source.videoHeight
+      : source instanceof HTMLImageElement
+      ? source.naturalHeight || source.height
+      : source.height;
+
+  if (!srcW || !srcH) {
+    return { canvas: source, outW: 640, outH: 480 };
+  }
+
+  if (settings.aspectFormat === 'original') {
+    const scale = srcW > maxRenderWidth ? maxRenderWidth / srcW : 1;
+    return {
+      canvas: source,
+      outW: Math.max(64, Math.round(srcW * scale)),
+      outH: Math.max(64, Math.round(srcH * scale)),
+    };
+  }
+
+  const fmt = ASPECT_FORMATS.find((f) => f.id === settings.aspectFormat)!;
+  const scale = fmt.width > maxRenderWidth ? maxRenderWidth / fmt.width : 1;
+  const outW = Math.max(64, Math.round(fmt.width * scale));
+  const outH = Math.max(64, Math.round(fmt.height * scale));
+
+  if (!composeCanvas) {
+    composeCanvas = document.createElement('canvas');
+    composeCtx = composeCanvas.getContext('2d');
+  }
+  if (composeCanvas.width !== outW || composeCanvas.height !== outH) {
+    composeCanvas.width = outW;
+    composeCanvas.height = outH;
+  }
+  if (!composeCtx) return { canvas: source, outW, outH };
+
+  composeCtx.fillStyle = '#111111';
+  composeCtx.fillRect(0, 0, outW, outH);
+
+  const srcAspect = srcW / srcH;
+  const dstAspect = outW / outH;
+
+  if (settings.fitMode === 'crop') {
+    let drawW = outW;
+    let drawH = outH;
+    let dx = 0;
+    let dy = 0;
+    if (srcAspect > dstAspect) {
+      drawW = outH * srcAspect;
+      dx = (outW - drawW) / 2;
+    } else {
+      drawH = outW / srcAspect;
+      dy = (outH - drawH) / 2;
+    }
+    composeCtx.drawImage(source, dx, dy, drawW, drawH);
+  } else {
+    // Cinema Matte fit: preserves full frame inside archival dark matte border
+    const padX = Math.round(outW * 0.05);
+    const availW = outW - padX * 2;
+    const availH = outH - padX * 2;
+    let drawW = availW;
+    let drawH = availW / srcAspect;
+    if (drawH > availH) {
+      drawH = availH;
+      drawW = availH * srcAspect;
+    }
+    const dx = Math.round((outW - drawW) / 2);
+    const dy = Math.round((outH - drawH) / 2);
+    composeCtx.drawImage(source, dx, dy, drawW, drawH);
+  }
+
+  return { canvas: composeCanvas, outW, outH };
 }
 
 function clamp255(n: number): number {
@@ -62,14 +152,32 @@ function drawFrameOverlay(
   const mode = settings.frameOverlay;
   if (mode === 'none') return;
 
+  const preset = AESTHETICS[settings.aesthetic];
+
+  if (mode === 'cinema_bars') {
+    const barH = Math.max(20, Math.round(outH * 0.09));
+    ctx.fillStyle = '#0B0B0C';
+    ctx.fillRect(0, 0, outW, barH);
+    ctx.fillRect(0, outH - barH, outW, barH);
+
+    ctx.fillStyle = 'rgba(244,243,238,0.65)';
+    ctx.font = `600 ${Math.max(9, Math.round(barH * 0.28))}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      `${preset.filmRef.toUpperCase()} (${preset.year}) // ${preset.moodTag}`,
+      outW / 2,
+      outH - barH / 2
+    );
+    return;
+  }
+
   if (mode === 'manga_speed') {
-    // Crisp black ink comic frame + radiating monochrome speedlines on corners
-    const border = Math.max(6, Math.round(outW * 0.015));
+    const border = Math.max(5, Math.round(outW * 0.014));
     ctx.strokeStyle = '#141414';
     ctx.lineWidth = border * 2;
     ctx.strokeRect(0, 0, outW, outH);
 
-    // Subtle radial speedlines near outer perimeter
     ctx.save();
     ctx.strokeStyle = settings.invert ? 'rgba(244,243,238,0.42)' : 'rgba(20,20,20,0.42)';
     const cx = outW / 2;
@@ -86,13 +194,12 @@ function drawFrameOverlay(
     }
     ctx.restore();
 
-    // Corner SFX stamp ("MENACING" katakana ゴゴゴ)
-    const tagW = Math.max(92, Math.round(outW * 0.16));
-    const tagH = Math.max(26, Math.round(outH * 0.06));
+    const tagW = Math.max(88, Math.round(outW * 0.16));
+    const tagH = Math.max(24, Math.round(outH * 0.055));
     ctx.fillStyle = '#141414';
     ctx.fillRect(border + 8, border + 8, tagW, tagH);
     ctx.fillStyle = '#F4F3EF';
-    ctx.font = `700 ${Math.max(11, Math.round(tagH * 0.55))}px monospace`;
+    ctx.font = `700 ${Math.max(10, Math.round(tagH * 0.52))}px monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('ゴゴゴ // FX', border + 8 + tagW / 2, border + 8 + tagH / 2);
@@ -100,23 +207,19 @@ function drawFrameOverlay(
   }
 
   if (mode === 'pocket_dex') {
-    const barH = Math.max(30, Math.round(outH * 0.075));
+    const barH = Math.max(28, Math.round(outH * 0.07));
     ctx.fillStyle = '#1A1A19';
     ctx.fillRect(0, outH - barH, outW, barH);
     ctx.strokeStyle = '#141414';
     ctx.lineWidth = 4;
     ctx.strokeRect(2, 2, outW - 4, outH - 4);
-
-    // Little battery LED dot
     ctx.fillStyle = '#FF3B1D';
     ctx.fillRect(14, outH - barH / 2 - 4, 8, 8);
-
     ctx.fillStyle = '#E5E3DB';
-    ctx.font = `700 ${Math.max(10, Math.round(barH * 0.4))}px monospace`;
+    ctx.font = `700 ${Math.max(10, Math.round(barH * 0.38))}px monospace`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`4D-DEX // ${AESTHETICS[settings.aesthetic].dexNo}`, 30, outH - barH / 2);
-
+    ctx.fillText(`4D-DEX // #${preset.dexNo}`, 30, outH - barH / 2);
     ctx.textAlign = 'right';
     ctx.fillText(`${cols}×${rows} PX`, outW - 14, outH - barH / 2);
     return;
@@ -133,7 +236,6 @@ function drawFrameOverlay(
     ctx.lineWidth = 3;
     ctx.strokeRect(pad, pad, outW - pad * 2, outH - pad * 2);
 
-    // Collectible card bottom nameplate
     ctx.fillStyle = '#F4F3EF';
     ctx.fillRect(pad, outH - pad - footerH, outW - pad * 2, footerH);
     ctx.strokeStyle = '#141414';
@@ -143,35 +245,34 @@ function drawFrameOverlay(
     ctx.lineTo(outW - pad, outH - pad - footerH);
     ctx.stroke();
 
-    const title = (settings.cardTitle || 'PLAYER ONE').toUpperCase().slice(0, 22);
+    const title = (settings.cardTitle || 'HERO // 001').toUpperCase().slice(0, 22);
     const lvl = (settings.cardLevel || 'LVL 9001').toUpperCase().slice(0, 14);
 
     ctx.fillStyle = '#141414';
-    ctx.font = `700 ${Math.max(13, Math.round(footerH * 0.36))}px monospace`;
+    ctx.font = `700 ${Math.max(12, Math.round(footerH * 0.35))}px monospace`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(title, pad + 12, outH - pad - footerH * 0.56);
 
     ctx.fillStyle = '#66645E';
-    ctx.font = `600 ${Math.max(10, Math.round(footerH * 0.22))}px monospace`;
-    ctx.fillText(`EDITION: ${AESTHETICS[settings.aesthetic].code} • GREYSCALE SERIES`, pad + 12, outH - pad - footerH * 0.22);
+    ctx.font = `600 ${Math.max(9, Math.round(footerH * 0.22))}px monospace`;
+    ctx.fillText(`${preset.filmRef.toUpperCase()} • GREYSCALE EDITION`, pad + 12, outH - pad - footerH * 0.22);
 
-    // Power pill
-    const pillW = Math.max(84, Math.round(outW * 0.18));
+    const pillW = Math.max(80, Math.round(outW * 0.18));
     const pillH = Math.round(footerH * 0.56);
     ctx.fillStyle = '#141414';
     ctx.fillRect(outW - pad - pillW - 10, outH - pad - footerH / 2 - pillH / 2, pillW, pillH);
     ctx.fillStyle = '#F4F3EF';
     ctx.textAlign = 'center';
-    ctx.font = `700 ${Math.max(10, Math.round(pillH * 0.45))}px monospace`;
+    ctx.font = `700 ${Math.max(10, Math.round(pillH * 0.44))}px monospace`;
     ctx.fillText(lvl, outW - pad - pillW / 2 - 10, outH - pad - footerH / 2);
     return;
   }
 
   if (mode === 'crt_rec') {
-    const fontSize = Math.max(11, Math.round(outH * 0.032));
-    ctx.fillStyle = 'rgba(20, 20, 20, 0.72)';
-    ctx.fillRect(14, 14, fontSize * 8.2, fontSize * 1.8);
+    const fontSize = Math.max(11, Math.round(outH * 0.03));
+    ctx.fillStyle = 'rgba(16, 16, 16, 0.78)';
+    ctx.fillRect(14, 14, fontSize * 8.4, fontSize * 1.8);
     ctx.fillStyle = '#FF3B1D';
     ctx.beginPath();
     ctx.arc(28, 14 + fontSize * 0.9, fontSize * 0.32, 0, Math.PI * 2);
@@ -191,24 +292,7 @@ export function renderPixelGreyscale(
   maxRenderWidth = 960,
   collectMetrics = false
 ): RenderMetrics | null {
-  const srcW =
-    source instanceof HTMLVideoElement
-      ? source.videoWidth
-      : source instanceof HTMLImageElement
-      ? source.naturalWidth || source.width
-      : source.width;
-  const srcH =
-    source instanceof HTMLVideoElement
-      ? source.videoHeight
-      : source instanceof HTMLImageElement
-      ? source.naturalHeight || source.height
-      : source.height;
-
-  if (!srcW || !srcH) return null;
-
-  const scale = srcW > maxRenderWidth ? maxRenderWidth / srcW : 1;
-  const outW = Math.max(64, Math.round(srcW * scale));
-  const outH = Math.max(64, Math.round(srcH * scale));
+  const { canvas: composedSrc, outW, outH } = composeAspectSource(source, settings, maxRenderWidth);
 
   if (targetCanvas.width !== outW || targetCanvas.height !== outH) {
     targetCanvas.width = outW;
@@ -218,16 +302,16 @@ export function renderPixelGreyscale(
   const outCtx = targetCanvas.getContext('2d');
   if (!outCtx) return null;
 
-  const px = Math.max(2, Math.min(32, Math.round(settings.pixelSize)));
-  const cols = Math.max(12, Math.floor(outW / px));
-  const rows = Math.max(12, Math.floor(outH / px));
+  const px = Math.max(1, Math.min(28, Math.round(settings.pixelSize)));
+  const cols = Math.max(16, Math.floor(outW / px));
+  const rows = Math.max(16, Math.floor(outH / px));
 
   const sCtx = getSampleBuffer(cols, rows);
   if (!sCtx) return null;
 
   sCtx.imageSmoothingEnabled = true;
   sCtx.imageSmoothingQuality = 'medium';
-  sCtx.drawImage(source, 0, 0, cols, rows);
+  sCtx.drawImage(composedSrc, 0, 0, cols, rows);
 
   const imgData = sCtx.getImageData(0, 0, cols, rows);
   const data = imgData.data;
@@ -235,25 +319,54 @@ export function renderPixelGreyscale(
   const preset = AESTHETICS[settings.aesthetic];
   const palette = settings.invert ? [...preset.palette].reverse() : preset.palette;
   const shadeCounts = collectMetrics ? new Uint32Array(palette.length) : null;
+  const weights = preset.channelWeights || [0.2126, 0.7152, 0.0722];
 
   const contrastFactor =
     (259 * (settings.contrast + 255)) / (255 * (259 - settings.contrast));
 
   const lumGrid = new Float32Array(cols * rows);
+  const redMask = preset.selectiveCrimson ? new Uint8Array(cols * rows) : null;
+
+  const cx = cols / 2;
+  const cy = rows / 2;
+  const maxDistSq = cx * cx + cy * cy;
+
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
-      const i = (y * cols + x) * 4;
-      let lum = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
-      lum = contrastFactor * (lum - 128) + 128 + settings.brightness * 1.4;
-      if (settings.grain > 0) {
-        lum += hashNoise(x, y) * settings.grain * 1.6;
+      const idx = y * cols + x;
+      const p = idx * 4;
+      const r = data[p];
+      const g = data[p + 1];
+      const b = data[p + 2];
+
+      // Sin City selective crimson detector
+      if (redMask) {
+        const redDiff = r - Math.max(g, b);
+        if (r > 92 && redDiff > 38 && r > g * 1.4 && r > b * 1.4) {
+          redMask[idx] = 1;
+        }
       }
-      lumGrid[y * cols + x] = clamp255(lum);
+
+      let lum = weights[0] * r + weights[1] * g + weights[2] * b;
+      lum = contrastFactor * (lum - 128) + 128 + settings.brightness * 1.4;
+
+      // Subtle cinematic vignette baked into luminance for surreal depth
+      if (preset.vignette > 0) {
+        const dx = x - cx;
+        const dy = y - cy;
+        const distNorm = (dx * dx + dy * dy) / maxDistSq;
+        lum *= 1 - distNorm * preset.vignette;
+      }
+
+      if (settings.grain > 0) {
+        lum += hashNoise(x, y) * settings.grain * 1.5;
+      }
+      lumGrid[idx] = clamp255(lum);
     }
   }
 
-  // Path A: Shonen / Spider-Verse Ben-Day Screentone Dot Matrix
-  if (settings.aesthetic === 'manga_tone') {
+  // Spider-Verse Ben-Day Screentone Dot Shader
+  if (settings.aesthetic === 'spider_screentone') {
     const paper = palette[palette.length - 1];
     const ink = palette[0];
     outCtx.fillStyle = `rgb(${paper[0]},${paper[1]},${paper[2]})`;
@@ -271,52 +384,21 @@ export function renderPixelGreyscale(
           const { idx } = quantizeToPalette(l, palette);
           shadeCounts[idx]++;
         }
-        // Darker luminance -> bigger ink dot (or reversed when inverted)
         const darkness = settings.invert ? l / 255 : 1 - l / 255;
         const r = darkness * maxRadius;
         if (r > 0.45) {
-          const offsetX = y % 2 === 0 ? 0.5 : 0.75; // Staggered comic halftone grid
+          const offsetX = y % 2 === 0 ? 0.5 : 0.78;
           outCtx.beginPath();
           outCtx.arc((x + offsetX) * cellW, (y + 0.5) * cellH, r, 0, Math.PI * 2);
           outCtx.fill();
         }
       }
     }
-  }
-  // Path B: Shinobi / Teletext Micro-Glyph Matrix
-  else if (settings.aesthetic === 'ascii_glyph') {
-    const bg = palette[0];
-    outCtx.fillStyle = `rgb(${bg[0]},${bg[1]},${bg[2]})`;
-    outCtx.fillRect(0, 0, outW, outH);
-
-    const cellW = outW / cols;
-    const cellH = outH / rows;
-    const glyphs = [' ', '·', ':', '+', '*', '#', '█'];
-    outCtx.font = `700 ${Math.max(7, Math.floor(Math.min(cellW, cellH) * 0.95))}px monospace`;
-    outCtx.textAlign = 'center';
-    outCtx.textBaseline = 'middle';
-
-    for (let y = 0; y < rows; y++) {
-      for (let x = 0; x < cols; x++) {
-        const l = lumGrid[y * cols + x];
-        const bayerShift = BAYER_4X4[y & 3][x & 3] * 26;
-        const v = clamp255(l + bayerShift);
-        const gIdx = Math.min(glyphs.length - 1, Math.floor((v / 256) * glyphs.length));
-        const { rgb, idx } = quantizeToPalette(v, palette);
-        if (shadeCounts) shadeCounts[idx]++;
-        if (glyphs[gIdx] !== ' ') {
-          outCtx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
-          outCtx.fillText(glyphs[gIdx], (x + 0.5) * cellW, (y + 0.5) * cellH);
-        }
-      }
-    }
-  }
-  // Path C: Error Diffusion / Bayer Dither / Posterize
-  else {
+  } else {
     const levels = palette.length - 1;
-    const stepSpread = 255 / levels;
+    const stepSpread = 255 / Math.max(levels, 1);
 
-    if (settings.aesthetic === 'mac_atkinson') {
+    if (settings.aesthetic === 'atkinson_84' || settings.aesthetic === 'sin_city') {
       for (let y = 0; y < rows; y++) {
         for (let x = 0; x < cols; x++) {
           const idx = y * cols + x;
@@ -336,27 +418,27 @@ export function renderPixelGreyscale(
           if (y + 2 < rows) lumGrid[idx + cols * 2] += err;
 
           const p = idx * 4;
-          data[p] = rgb[0];
-          data[p + 1] = rgb[1];
-          data[p + 2] = rgb[2];
+          if (redMask && redMask[idx] === 1) {
+            // Vivid Sin City selective crimson ink
+            const origR = data[p];
+            data[p] = clamp255(Math.round(origR * 1.15));
+            data[p + 1] = 22;
+            data[p + 2] = 36;
+          } else {
+            data[p] = rgb[0];
+            data[p + 1] = rgb[1];
+            data[p + 2] = rgb[2];
+          }
           data[p + 3] = 255;
         }
       }
     } else {
       const bayerAmp =
-        settings.aesthetic === 'chibi_2bit'
-          ? 0 // Pure crisp posterized blocks without dither noise
-          : settings.aesthetic === 'gotham_noir'
+        settings.aesthetic === 'dune_giedi' || settings.aesthetic === 'lighthouse_1919'
+          ? stepSpread * 0.42
+          : settings.aesthetic === 'oppenheimer_23' || settings.aesthetic === 'casablanca_42'
           ? stepSpread * 0.35
-          : settings.aesthetic === 'bayer_riso'
-          ? stepSpread * 0.92
-          : settings.aesthetic === 'playdate_crank'
-          ? stepSpread * 0.72
-          : settings.aesthetic === 'dmg_pocket'
-          ? stepSpread * 0.65
-          : settings.aesthetic === 'noir_stipple'
-          ? stepSpread * 0.55
-          : stepSpread * 0.45;
+          : stepSpread * 0.55;
 
       for (let y = 0; y < rows; y++) {
         for (let x = 0; x < cols; x++) {
@@ -377,30 +459,23 @@ export function renderPixelGreyscale(
     outCtx.imageSmoothingEnabled = false;
     outCtx.drawImage(sCtx.canvas, 0, 0, cols, rows, 0, 0, outW, outH);
 
-    // Optional LCD pixel grid lines
-    if ((settings.showGrid || preset.hasGrid || settings.blueprintCoords) && px >= 4) {
-      outCtx.fillStyle = settings.invert ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.18)';
+    // Optional pixel grid lines (only when cell size >= 4px so cinema 2px mode stays pure!)
+    if ((settings.showGrid || settings.blueprintCoords) && px >= 4) {
+      outCtx.fillStyle = settings.invert ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.15)';
       const cellW = outW / cols;
       const cellH = outH / rows;
-      for (let x = 1; x < cols; x++) {
-        outCtx.fillRect(Math.round(x * cellW), 0, 1, outH);
-      }
-      for (let y = 1; y < rows; y++) {
-        outCtx.fillRect(0, Math.round(y * cellH), outW, 1);
-      }
+      for (let x = 1; x < cols; x++) outCtx.fillRect(Math.round(x * cellW), 0, 1, outH);
+      for (let y = 1; y < rows; y++) outCtx.fillRect(0, Math.round(y * cellH), outW, 1);
     }
 
-    // Optional Scouter / Trinitron horizontal scanline ribs
+    // Matrix / CRT fine phosphor scanlines
     if (preset.hasScanlines) {
-      outCtx.fillStyle = 'rgba(0, 0, 0, 0.25)';
-      const ribStep = Math.max(3, Math.round(px * 0.6));
-      for (let y = 0; y < outH; y += ribStep) {
-        outCtx.fillRect(0, y, outW, 1);
-      }
+      outCtx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+      const ribStep = Math.max(3, Math.round(px * 0.75));
+      for (let y = 0; y < outH; y += ribStep) outCtx.fillRect(0, y, outW, 1);
     }
   }
 
-  // Blueprint Coordinate Rulers (useful for Perler beads / Minecraft / cross-stitch builders!)
   if (settings.blueprintCoords) {
     outCtx.fillStyle = 'rgba(20,20,20,0.82)';
     outCtx.fillRect(0, 0, outW, 16);
@@ -413,15 +488,10 @@ export function renderPixelGreyscale(
     const cellH = outH / rows;
     const colStep = Math.max(1, Math.ceil(cols / 14));
     const rowStep = Math.max(1, Math.ceil(rows / 10));
-    for (let x = 0; x < cols; x += colStep) {
-      outCtx.fillText(String(x + 1), (x + 0.5) * cellW, 8);
-    }
-    for (let y = 0; y < rows; y += rowStep) {
-      outCtx.fillText(String(y + 1), 11, (y + 0.5) * cellH);
-    }
+    for (let x = 0; x < cols; x += colStep) outCtx.fillText(String(x + 1), (x + 0.5) * cellW, 8);
+    for (let y = 0; y < rows; y += rowStep) outCtx.fillText(String(y + 1), 11, (y + 0.5) * cellH);
   }
 
-  // Bake selected Frame Stamp directly into canvas so PNG/GIF/WebM exports include it!
   drawFrameOverlay(outCtx, outW, outH, settings, cols, rows);
 
   if (!shadeCounts) return null;
